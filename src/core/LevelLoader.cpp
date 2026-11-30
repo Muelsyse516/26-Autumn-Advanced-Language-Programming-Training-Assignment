@@ -173,7 +173,7 @@ QList<LevelData> parse(const QByteArray &json, const QString &path)
             return {};
         result.append(level);
     }
-    return result.size() == 5 ? result : QList<LevelData>();
+    return result.size() == 3 ? result : QList<LevelData>();
 }
 
 Levels read(const QString &path)

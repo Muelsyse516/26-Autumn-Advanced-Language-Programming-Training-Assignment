@@ -10,9 +10,9 @@
 class TitleWindow;
 
 namespace PaperCopy {
-inline constexpr QStringView product = u"The World in Windows";
-inline constexpr QStringView coverFirst = u"The World in";
-inline constexpr QStringView coverSecond = u"Windows";
+inline constexpr QStringView product = u"Paper Atlas";
+inline constexpr QStringView coverFirst = u"Paper";
+inline constexpr QStringView coverSecond = u"Atlas";
 inline constexpr QStringView start = u"开始游戏";
 inline constexpr QStringView resume = u"继续游戏";
 inline constexpr QStringView chapters = u"选择关卡";

@@ -6,7 +6,7 @@
 
 class GameController;
 
-enum class CornerAction { Home, Stage1, Stage2, Stage3, Stage4, Stage5, Reset, Quit };
+enum class CornerAction { Home, Stage1, Stage2, Stage3, Reset, Quit };
 
 class PaperWindow final : public QWidget {
 public:
@@ -19,7 +19,7 @@ public:
     static Qt::Edges resizeEdges(const QSizeF &size, const QPointF &position, Qt::Edges allowed);
     static QRectF cornerButton(const QSizeF &size, CornerAction action);
     static constexpr std::array cornerActions{CornerAction::Home, CornerAction::Stage1,
-        CornerAction::Stage2, CornerAction::Stage3, CornerAction::Stage4, CornerAction::Stage5,
+        CornerAction::Stage2, CornerAction::Stage3,
         CornerAction::Reset, CornerAction::Quit};
     static constexpr int buttonCount = cornerActions.size();
 

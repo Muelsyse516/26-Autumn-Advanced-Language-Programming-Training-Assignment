@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "render/SketchPainter.h"
 #include "render/PencilAssets.h"
 #include "ui/PaperWindow.h"
@@ -201,7 +202,9 @@ void drawControls(QPainter &p, Sheet sheet, const QSizeF &size, const WorldSimul
                 mark = PaperCopy::quitIcon.toString();
             letter(p, mark, 13, button.adjusted(2, 2, -2, -2), faint, Qt::AlignCenter);
         }
-        const QRectF heading = SketchPainter::levelHeadingRect(size);
+        QRectF heading = SketchPainter::levelHeadingRect(size);
+        if (world.level().number == 3)
+            heading.translate(0, 28);
         QString caption = QStringLiteral("%1").arg(world.level().number, 2, 10, QLatin1Char('0'));
         if (heading.width() >= 96)
             caption += QStringLiteral("  ") + world.level().title.section(QStringLiteral(" · "), 0, 0);
@@ -240,6 +243,16 @@ void drawPage(QPainter &p, Sheet sheet, const QRectF &content, const WorldSimula
     const QPointF origin = world.paper(sheet).worldOrigin;
     const QPointF offset = origin - content.topLeft();
     quint32 seed = 213;
+    if (world.level().number == 1) {
+        p.save();
+        p.translate(offset);
+        p.setPen(QPen(QColor(93, 86, 72, 130), 1, Qt::DashLine));
+        for (const auto &platform : page.platforms) {
+            p.drawLine(QPointF(2, platform.top()), platform.topLeft());
+            p.drawLine(QPointF(2, platform.top() - 4), QPointF(2, platform.top() + 4));
+        }
+        p.restore();
+    }
     for (const auto &platform : page.platforms) {
         Pencil::platform(p, platform.translated(offset), world.time(), seed);
         seed += 53;
@@ -267,6 +280,33 @@ void drawPage(QPainter &p, Sheet sheet, const QRectF &content, const WorldSimula
         } else {
             Pencil::platform(p, barrier, world.time(), 681, QColor(109, 75, 58));
         }
+    }
+    for (const auto &gate : page.gates) {
+        const auto rect = gate.rect.translated(offset);
+        letter(p, gate.buttonId, 12, QRectF(rect.left() - 16, rect.bottom() - 56, 15, 16),
+               Pencil::graphite, Qt::AlignCenter);
+    }
+    if (world.level().paper(sheet).seamEdges) {
+        // Draw half diamonds at the floors that actually reach the joining edge.
+        p.save();
+        p.translate(offset);
+        p.setPen(QPen(QColor(91, 109, 99, 190), 1.4));
+        const bool west = sheet == Sheet::West;
+        const int x = west ? world.level().paper(sheet).maximum.width() : 0;
+        for (const auto &floor : page.platforms) {
+            if (floor.width() < 36 || (west ? floor.right() : floor.left()) != x)
+                continue;
+            const QPointF entry(x + (west ? -2 : 2), floor.top() - 15);
+            const bool blocked = std::any_of(page.platforms.cbegin(), page.platforms.cend(),
+                [&](const QRectF &solid) { return solid.contains(entry); });
+            if (blocked)
+                continue;
+            const auto y = floor.top() - 15;
+            const int tip = x + (west ? -9 : 9);
+            p.drawLine(QPointF(x, y - 7), QPointF(tip, y));
+            p.drawLine(QPointF(tip, y), QPointF(x, y + 7));
+        }
+        p.restore();
     }
     if (page.flag)
         Pencil::flag(p, *page.flag + offset, world.time());

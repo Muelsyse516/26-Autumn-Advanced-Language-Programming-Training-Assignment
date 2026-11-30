@@ -12,7 +12,7 @@ PaperWindow::PaperWindow(Sheet sheet, GameController &controller)
                 | (isLens(sheet) ? Qt::WindowStaysOnTopHint : Qt::WindowFlags())),
       m_sheet(sheet), m_controller(controller)
 {
-    QString title = PaperCopy::product.toString();
+    QString title = QStringLiteral("Paper Atlas");
     if (sheet == Sheet::East)
         title += QStringLiteral(" · East");
     else if (isLens(sheet))

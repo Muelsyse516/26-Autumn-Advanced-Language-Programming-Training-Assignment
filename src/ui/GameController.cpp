@@ -205,8 +205,6 @@ void GameController::cornerActivated(CornerAction action)
     case CornerAction::Stage1:
     case CornerAction::Stage2:
     case CornerAction::Stage3:
-    case CornerAction::Stage4:
-    case CornerAction::Stage5:
         selectStage(static_cast<int>(action) - static_cast<int>(CornerAction::Stage1));
         break;
     case CornerAction::Reset: selectStage(m_stage); break;
@@ -267,7 +265,7 @@ void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
         return;
     }
     m_keys.insert(key);
-    if (key >= Qt::Key_1 && key <= Qt::Key_5)
+    if (key >= Qt::Key_1 && key <= Qt::Key_3)
         selectStage(key - Qt::Key_1);
     else if (key == Qt::Key_R)
         selectStage(m_stage);

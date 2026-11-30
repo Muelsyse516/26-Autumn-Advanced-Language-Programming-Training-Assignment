@@ -1,6 +1,6 @@
 QT += widgets
 TEMPLATE = app
-TARGET = TheWorldInWindows
+TARGET = PaperAtlas
 VERSION = 1.2.0.0
 QMAKE_TARGET_PRODUCT = "The World in Windows"
 QMAKE_TARGET_DESCRIPTION = "The World in Windows Sketchbook Puzzle"
