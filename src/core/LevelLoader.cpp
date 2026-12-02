@@ -11,7 +11,7 @@
 #include <cmath>
 
 namespace {
-constexpr std::array paperNames{"west", "east", "lens"};
+constexpr std::array paperNames{"west", "east", "north", "hub", "lens"};
 
 bool supportedLabel(QStringView label, const QString &path, int chapter, const char *field)
 {
@@ -173,7 +173,7 @@ QList<LevelData> parse(const QByteArray &json, const QString &path)
             return {};
         result.append(level);
     }
-    return result.size() == 5 ? result : QList<LevelData>();
+    return result.size() == stageCount ? result : QList<LevelData>();
 }
 
 Levels read(const QString &path)
@@ -199,20 +199,39 @@ LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
     constexpr int top = 12;
     const auto west = level.paper(Sheet::West).initial;
     const auto east = level.paper(Sheet::East).initial;
+    const auto north = level.paper(Sheet::North).initial;
+    const auto hub = level.paper(Sheet::Hub).initial;
     const auto lens = level.paper(Sheet::Lens).initial;
+    LevelLayout layout;
+    const auto place = [&](Sheet sheet, const QSize &size, int x, int y) {
+        if (!size.isEmpty())
+            layout[sheetIndex(sheet)] = {QPointF(x, y), QRectF(QPointF(), size)};
+    };
+    if (!north.isEmpty() || !hub.isEmpty()) {
+        constexpr int rowGap = 25;
+        const int bottomHeight = qMax(west.height(), qMax(east.height(), hub.height()));
+        const int bottom = qMax(top, workArea.height() - top - bottomHeight);
+        const int middle = workArea.width() / 2;
+        const int hubWidth = qMax(0, hub.width());
+        place(Sheet::West, west, middle - hubWidth / 2 - rowGap - west.width(), bottom);
+        place(Sheet::Hub, hub, middle - hubWidth / 2, bottom + bottomHeight - hub.height());
+        place(Sheet::East, east, middle + hubWidth / 2 + rowGap, bottom);
+        place(Sheet::North, north, middle - north.width() / 2, top);
+        place(Sheet::Lens, lens, workArea.width() - lens.width(), top);
+        return layout;
+    }
     const int strip = west.width() + (east.isEmpty() ? 0 : east.width() + gap)
         + (lens.isEmpty() ? 0 : lens.width() + gap);
     const int x = qMax(0, (workArea.width() - strip) / 2);
-    const int y = east.isEmpty() ? qMax(0, (workArea.height() - west.height()) / 2) : top;
+    const int y = level.number == 7 ? qMax(0, workArea.height() - west.height() - 10)
+        : east.isEmpty() ? qMax(0, (workArea.height() - west.height()) / 2) : top;
 
-    LevelLayout layout;
-    layout[sheetIndex(Sheet::West)] = {QPointF(x, y), QRectF(QPointF(), west)};
-    if (!east.isEmpty())
-        layout[sheetIndex(Sheet::East)] = {QPointF(x + west.width() + gap, y), QRectF(QPointF(), east)};
+    place(Sheet::West, west, x, y);
+    place(Sheet::East, east, x + west.width() + gap, y);
     if (!lens.isEmpty()) {
         const int idealX = x + west.width() + gap + (east.isEmpty() ? 0 : east.width() + gap);
         const int lensX = qBound(0, idealX, qMax(0, workArea.width() - lens.width()));
-        layout[sheetIndex(Sheet::Lens)] = {QPointF(lensX, y), QRectF(QPointF(), lens)};
+        place(Sheet::Lens, lens, lensX, y);
     }
     return layout;
 }

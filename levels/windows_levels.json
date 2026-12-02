@@ -269,6 +269,270 @@
         }
       },
       "number": 5
+    },
+    {
+      "title": "错尺 · Scale",
+      "note": "",
+      "west": {
+        "initial": [620, 400],
+        "minimum": [260, 260],
+        "maximum": [620, 400],
+        "resize": "RB",
+        "seam": ""
+      },
+      "spawn": [36, 372],
+      "pages": {
+        "west": {
+          "platforms": [
+            [124, 368, 92, 32],
+            [394, 368, 226, 32],
+            [124, 260, 496, 18],
+            [168, 148, 202, 18],
+            [370, 0, 18, 148],
+            [370, 148, 56, 18],
+            [478, 148, 142, 18]
+          ],
+          "spikes": [
+            {
+              "rect": [220, 374, 170, 26],
+              "ceiling": false
+            },
+            {
+              "rect": [388, 126, 34, 22],
+              "ceiling": false
+            }
+          ],
+          "crates": [
+            [528, 116],
+            [582, 336]
+          ],
+          "buttons": [
+            {
+              "id": "A",
+              "rect": [428, 252, 44, 8]
+            },
+            {
+              "id": "B",
+              "rect": [146, 360, 44, 8]
+            }
+          ],
+          "gates": [
+            {
+              "buttonId": "A",
+              "rect": [264, 0, 20, 148]
+            },
+            {
+              "buttonId": "B",
+              "rect": [426, 148, 52, 18]
+            }
+          ],
+          "flag": [338, 148]
+        }
+      },
+      "number": 6
+    },
+    {
+      "title": "倒影双井 · Mirror",
+      "note": "",
+      "west": {
+        "initial": [340, 210],
+        "minimum": [340, 150],
+        "maximum": [340, 210],
+        "resize": "T",
+        "seam": "RT"
+      },
+      "east": {
+        "initial": [320, 210],
+        "minimum": [320, 210],
+        "maximum": [320, 210],
+        "resize": "",
+        "seam": "LB"
+      },
+      "lens": {
+        "initial": [130, 204],
+        "minimum": [56, 100],
+        "maximum": [340, 220],
+        "resize": "LTRB",
+        "seam": ""
+      },
+      "spawn": [10, 154],
+      "pages": {
+        "west": {
+          "platforms": [
+            [0, 182, 72, 28],
+            [272, 182, 68, 28],
+            [284, 122, 56, 14],
+            [296, 62, 44, 14]
+          ],
+          "spikes": [
+            {
+              "rect": [76, 188, 192, 22],
+              "ceiling": false
+            },
+            {
+              "rect": [76, 0, 192, 22],
+              "ceiling": true
+            }
+          ],
+          "crates": [
+            [38, 150]
+          ],
+          "buttons": [],
+          "gates": []
+        },
+        "east": {
+          "platforms": [
+            [176, 0, 18, 210],
+            [0, 182, 176, 28],
+            [256, 190, 64, 20]
+          ],
+          "spikes": [
+            {
+              "rect": [8, 0, 48, 22],
+              "ceiling": true
+            },
+            {
+              "rect": [116, 0, 56, 22],
+              "ceiling": true
+            }
+          ],
+          "crates": [],
+          "buttons": [
+            {
+              "id": "A",
+              "rect": [64, 0, 44, 8]
+            }
+          ],
+          "gates": [
+            {
+              "buttonId": "A",
+              "rect": [260, 0, 20, 190]
+            }
+          ],
+          "flag": [298, 190]
+        }
+      },
+      "number": 7
+    },
+    {
+      "title": "四窗转盘 · Hub",
+      "note": "",
+      "west": {
+        "initial": [220, 210],
+        "minimum": [220, 210],
+        "maximum": [220, 210],
+        "resize": "",
+        "seam": "LR"
+      },
+      "east": {
+        "initial": [230, 210],
+        "minimum": [230, 210],
+        "maximum": [230, 210],
+        "resize": "",
+        "seam": "LTB"
+      },
+      "north": {
+        "initial": [210, 160],
+        "minimum": [210, 160],
+        "maximum": [210, 160],
+        "resize": "",
+        "seam": "L"
+      },
+      "hub": {
+        "initial": [180, 200],
+        "minimum": [180, 68],
+        "maximum": [180, 200],
+        "resize": "B",
+        "seam": "LTRB"
+      },
+      "spawn": [26, 154],
+      "pages": {
+        "west": {
+          "platforms": [
+            [0, 182, 220, 28],
+            [0, 74, 220, 16]
+          ],
+          "spikes": [
+            {
+              "rect": [86, 54, 44, 20],
+              "ceiling": false
+            }
+          ],
+          "crates": [
+            [24, 42]
+          ],
+          "buttons": [
+            {
+              "id": "A",
+              "rect": [116, 174, 44, 8]
+            },
+            {
+              "id": "B",
+              "rect": [156, 66, 44, 8]
+            }
+          ],
+          "gates": []
+        },
+        "east": {
+          "platforms": [
+            [0, 182, 166, 28],
+            [212, 92, 18, 118],
+            [0, 76, 230, 16]
+          ],
+          "spikes": [
+            {
+              "rect": [6, 56, 44, 20],
+              "ceiling": false
+            }
+          ],
+          "crates": [
+            [124, 150]
+          ],
+          "buttons": [
+            {
+              "id": "C",
+              "rect": [152, 68, 44, 8]
+            }
+          ],
+          "gates": [
+            {
+              "buttonId": "A",
+              "rect": [52, 92, 18, 90]
+            }
+          ]
+        },
+        "north": {
+          "platforms": [
+            [0, 132, 210, 28]
+          ],
+          "spikes": [],
+          "crates": [],
+          "buttons": [],
+          "gates": [
+            {
+              "buttonId": "B",
+              "rect": [72, 0, 18, 132]
+            },
+            {
+              "buttonId": "C",
+              "rect": [112, 0, 18, 132]
+            }
+          ],
+          "flag": [168, 132]
+        },
+        "hub": {
+          "platforms": [
+            [0, 174, 108, 26],
+            [164, 174, 16, 26],
+            [0, 68, 108, 16]
+          ],
+          "spikes": [],
+          "crates": [],
+          "buttons": [],
+          "gates": []
+        }
+      },
+      "number": 8
     }
   ]
 }

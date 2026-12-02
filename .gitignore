@@ -3,6 +3,7 @@ build/
 release/
 .codex-work/
 Makefile*
+TheWorldInWindows_resource.rc
 .qmake.stash
 *.o
 *.obj

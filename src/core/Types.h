@@ -4,9 +4,9 @@
 #include <QRectF>
 #include <array>
 
-enum class Sheet { West, East, Lens };
-inline constexpr std::array sheets{Sheet::West, Sheet::East, Sheet::Lens};
-inline constexpr std::array playableSheets{Sheet::West, Sheet::East};
+enum class Sheet { West, East, North, Hub, Lens };
+inline constexpr std::array sheets{Sheet::West, Sheet::East, Sheet::North, Sheet::Hub, Sheet::Lens};
+inline constexpr std::array playableSheets{Sheet::West, Sheet::East, Sheet::North, Sheet::Hub};
 constexpr int sheetIndex(Sheet sheet) { return static_cast<int>(sheet); }
 constexpr bool isLens(Sheet sheet) { return sheet == Sheet::Lens; }
 
@@ -18,6 +18,7 @@ constexpr qreal pushSpeed = 135;
 constexpr qreal gravity = 1380;
 constexpr qreal jumpSpeed = 515;
 constexpr int resizeHotspot = 10;
+constexpr int stageCount = 8;
 constexpr qreal seamGap = 2;
 constexpr qreal magnetRange = 18;
 constexpr qreal seamOverlap = 48;
@@ -32,15 +33,29 @@ struct PaperState {
 using LevelLayout = std::array<PaperState, sheets.size()>;
 
 struct OpenSeam {
-    Sheet left = Sheet::West;
-    Sheet right = Sheet::East;
-    qreal x;
-    qreal top;
-    qreal bottom;
+    Sheet first = Sheet::West;
+    Sheet second = Sheet::East;
+    bool vertical = false;
+    qreal axis = 0;
+    qreal start = 0;
+    qreal end = 0;
 
-    bool fits(const QRectF &body) const { return body.top() >= top && body.bottom() <= bottom; }
-    bool straddles(const QRectF &body) const { return body.left() < x && body.right() > x; }
-    Sheet other(Sheet sheet) const { return sheet == left ? right : left; }
+    bool fits(const QRectF &body) const
+    {
+        return vertical ? body.left() >= start - 0.5 && body.right() <= end + 0.5
+                        : body.top() >= start - 0.5 && body.bottom() <= end + 0.5;
+    }
+    bool straddles(const QRectF &body) const
+    {
+        return vertical ? body.top() < axis && body.bottom() > axis
+                        : body.left() < axis && body.right() > axis;
+    }
+    bool involves(Sheet sheet) const { return sheet == first || sheet == second; }
+    Sheet other(Sheet sheet) const { return sheet == first ? second : first; }
+    bool sameConnection(const OpenSeam &other) const
+    {
+        return first == other.first && second == other.second && vertical == other.vertical;
+    }
 };
 
 struct MoveInput {

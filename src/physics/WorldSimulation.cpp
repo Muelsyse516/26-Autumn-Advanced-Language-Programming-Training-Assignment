@@ -40,11 +40,6 @@ bool inside(const QRectF &bounds, const QRectF &body)
     return bounds.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(body);
 }
 
-bool occupies(const BodyState &body, Sheet sheet, const std::optional<OpenSeam> &seam)
-{
-    return body.owner == sheet || (seam && seam->fits(body.body) && seam->straddles(body.body));
-}
-
 QRectF interpolate(const QRectF &start, const QRectF &end, qreal amount)
 {
     return QRectF(start.topLeft() + (end.topLeft() - start.topLeft()) * amount,
@@ -52,18 +47,32 @@ QRectF interpolate(const QRectF &start, const QRectF &end, qreal amount)
 }
 }
 
-std::optional<OpenSeam> findSeam(const LevelData &level, const LevelLayout &layout, qreal maximumGap)
+QList<OpenSeam> findSeams(const LevelData &level, const LevelLayout &layout, qreal maximumGap)
 {
-    if (!level.paper(Sheet::West).seamEdges.testFlag(Qt::RightEdge)
-        || !level.paper(Sheet::East).seamEdges.testFlag(Qt::LeftEdge))
-        return {};
-    const QRectF west = layout[sheetIndex(Sheet::West)].worldRect();
-    const QRectF east = layout[sheetIndex(Sheet::East)].worldRect();
-    const qreal top = qMax(west.top(), east.top());
-    const qreal bottom = qMin(west.bottom(), east.bottom());
-    if (qAbs(east.left() - west.right()) > maximumGap || bottom - top < seamOverlap)
-        return {};
-    return OpenSeam{Sheet::West, Sheet::East, (west.right() + east.left()) / 2, top, bottom};
+    QList<OpenSeam> result;
+    for (Sheet first : playableSheets) {
+        const auto a = layout[sheetIndex(first)].worldRect();
+        if (!level.paper(first).enabled() || a.isEmpty())
+            continue;
+        for (Sheet second : playableSheets) {
+            const auto b = layout[sheetIndex(second)].worldRect();
+            if (second == first || !level.paper(second).enabled() || b.isEmpty())
+                continue;
+            const auto aEdges = level.paper(first).seamEdges;
+            const auto bEdges = level.paper(second).seamEdges;
+            const qreal top = qMax(a.top(), b.top());
+            const qreal bottom = qMin(a.bottom(), b.bottom());
+            if (aEdges.testFlag(Qt::RightEdge) && bEdges.testFlag(Qt::LeftEdge)
+                && qAbs(b.left() - a.right()) <= maximumGap && bottom - top >= seamOverlap)
+                result.append({first, second, false, (a.right() + b.left()) / 2, top, bottom});
+            const qreal left = qMax(a.left(), b.left());
+            const qreal right = qMin(a.right(), b.right());
+            if (aEdges.testFlag(Qt::BottomEdge) && bEdges.testFlag(Qt::TopEdge)
+                && qAbs(b.top() - a.bottom()) <= maximumGap && right - left >= seamOverlap)
+                result.append({first, second, true, (a.bottom() + b.top()) / 2, left, right});
+        }
+    }
+    return result;
 }
 
 QRectF resizeCrop(const QRectF &crop, const PaperSize &paper, Qt::Edges edges, QPointF delta)
@@ -90,7 +99,7 @@ void WorldSimulation::start(const LevelData &level, const LevelLayout &layout)
     m_level = level;
     m_initial = layout;
     m_layout = layout;
-    m_seam = findSeam(level, layout);
+    m_seams = findSeams(level, layout);
     m_bodies = {{QRectF(paper(Sheet::West).worldOrigin + level.spawn, QSizeF(playerSize, playerSize)), Sheet::West}};
     for (Sheet sheet : playableSheets) {
         for (const QPointF &spawn : level.page(sheet).crates)
@@ -105,33 +114,65 @@ void WorldSimulation::start(const LevelData &level, const LevelLayout &layout)
     updateButtons(events);
 }
 
-QRectF WorldSimulation::bounds(const BodyState &body) const
+QRectF WorldSimulation::axisBounds(const BodyState &body, bool horizontal) const
 {
     QRectF result = window(body.owner);
-    if (m_seam && m_seam->fits(body.body)) {
-        if (body.owner == Sheet::West)
-            result.setRight(window(Sheet::East).right());
-        else
-            result.setLeft(window(Sheet::West).left());
-        if (m_seam->straddles(body.body)) {
-            result.setTop(m_seam->top);
-            result.setBottom(m_seam->bottom);
+    for (const auto &seam : m_seams) {
+        if (!seam.involves(body.owner) || !seam.fits(body.body) || seam.vertical == horizontal)
+            continue;
+        const QRectF neighbor = window(seam.other(body.owner));
+        if (horizontal) {
+            if (body.owner == seam.first)
+                result.setRight(qMax(result.right(), neighbor.right()));
+            else
+                result.setLeft(qMin(result.left(), neighbor.left()));
+        } else {
+            if (body.owner == seam.first)
+                result.setBottom(qMax(result.bottom(), neighbor.bottom()));
+            else
+                result.setTop(qMin(result.top(), neighbor.top()));
+        }
+    }
+    for (const auto &seam : m_seams) {
+        if (!seam.involves(body.owner) || seam.vertical != horizontal
+            || !seam.fits(body.body) || !seam.straddles(body.body))
+            continue;
+        if (horizontal) {
+            result.setLeft(qMax(result.left(), seam.start));
+            result.setRight(qMin(result.right(), seam.end));
+        } else {
+            result.setTop(qMax(result.top(), seam.start));
+            result.setBottom(qMin(result.bottom(), seam.end));
         }
     }
     return result;
 }
 
+bool WorldSimulation::occupies(const BodyState &body, Sheet sheet) const
+{
+    return body.owner == sheet || std::any_of(m_seams.cbegin(), m_seams.cend(), [&](const OpenSeam &seam) {
+        return seam.involves(body.owner) && seam.other(body.owner) == sheet
+            && seam.fits(body.body) && seam.straddles(body.body);
+    });
+}
+
 bool WorldSimulation::sharesSheet(const BodyState &a, const BodyState &b) const
 {
-    return a.owner == b.owner || occupies(a, b.owner, m_seam) || occupies(b, a.owner, m_seam);
+    for (Sheet sheet : playableSheets) {
+        if (occupies(a, sheet) && occupies(b, sheet))
+            return true;
+    }
+    return false;
 }
 
 QList<QRectF> WorldSimulation::obstacles(const BodyState &body, bool hazards) const
 {
     QList<QRectF> result;
     for (const Sheet sheet : playableSheets) {
-        if (sheet != body.owner && !(m_seam && m_seam->fits(body.body)
-                                    && (!hazards || m_seam->straddles(body.body))))
+        const bool connected = std::any_of(m_seams.cbegin(), m_seams.cend(), [&](const OpenSeam &seam) {
+            return seam.involves(body.owner) && seam.other(body.owner) == sheet && seam.fits(body.body);
+        });
+        if (hazards ? !occupies(body, sheet) : sheet != body.owner && !connected)
             continue;
         const QPointF origin = paper(sheet).worldOrigin;
         const QRectF crop = window(sheet);
@@ -176,20 +217,23 @@ bool WorldSimulation::canOccupy(qsizetype index, const QRectF &candidate) const
     return true;
 }
 
-bool WorldSimulation::recoverSeam(qsizetype index)
+bool WorldSimulation::recoverSeam(qsizetype index, const OpenSeam &broken)
 {
     auto &body = m_bodies[index];
     const QRectF page = window(body.owner);
     QRectF restore = body.body;
     restore.moveLeft(qBound(page.left(), restore.left(), page.right() - restore.width()));
     restore.moveTop(qBound(page.top(), restore.top(), page.bottom() - restore.height()));
-    const int insideDirection = body.owner == Sheet::West ? -1 : 1;
-    // Prefer the nearest legal point behind the original edge, retaining the same height.
+    const int insideDirection = body.owner == broken.first ? -1 : 1;
+    const int depth = qCeil(broken.vertical ? page.height() : page.width());
+    // Search behind the broken edge, preferring smaller displacements along the opening.
     for (int distance = 0; distance <= qCeil(page.width() + page.height()); ++distance) {
-        for (int x = 0; x <= qMin(distance, qCeil(page.width())); ++x) {
-            const int y = distance - x;
+        for (int inward = qMin(distance, depth); inward >= 0; --inward) {
+            const int along = distance - inward;
             for (const int sign : {-1, 1}) {
-                const auto candidate = restore.translated(x * insideDirection, y * sign);
+                const QPointF offset = broken.vertical ? QPointF(along * sign, inward * insideDirection)
+                                                       : QPointF(inward * insideDirection, along * sign);
+                const auto candidate = restore.translated(offset);
                 if (inside(page, candidate) && canOccupy(index, candidate)) {
                     body.body = candidate;
                     body.motionX = 0;
@@ -205,7 +249,7 @@ bool WorldSimulation::recoverSeam(qsizetype index)
 qreal WorldSimulation::moveAxis(qsizetype index, qreal distance, bool horizontal, int pushes)
 {
     auto &body = m_bodies[index];
-    const QRectF area = bounds(body);
+    const QRectF area = axisBounds(body, horizontal);
     if (horizontal) {
         distance = qBound(qMin(0.0, area.left() - body.body.left()), distance,
                           qMax(0.0, area.right() - body.body.right()));
@@ -217,9 +261,11 @@ qreal WorldSimulation::moveAxis(qsizetype index, qreal distance, bool horizontal
         distance = axisLimit(body.body, solid, distance, horizontal);
 
     const qreal direction = distance > 0 ? 1 : -1;
+    BodyState destination = body;
+    destination.body.translate(horizontal ? QPointF(distance, 0) : QPointF(0, distance));
     QList<qsizetype> contacts;
     for (qsizetype other = 0; other < m_bodies.size(); ++other) {
-        if (other != index && sharesSheet(body, m_bodies[other])
+        if (other != index && (sharesSheet(body, m_bodies[other]) || sharesSheet(destination, m_bodies[other]))
             && axisLimit(body.body, m_bodies[other].body, distance, horizontal) != distance)
             contacts.append(other);
     }
@@ -251,7 +297,7 @@ qreal WorldSimulation::moveAxis(qsizetype index, qreal distance, bool horizontal
 bool WorldSimulation::carryEdge(qsizetype index, bool horizontal)
 {
     const auto &body = m_bodies[index];
-    const QRectF area = bounds(body);
+    const QRectF area = axisBounds(body, horizontal);
     const qreal minimum = horizontal ? area.left() - body.body.left() : area.top() - body.body.top();
     const qreal maximum = horizontal ? area.right() - body.body.right() : area.bottom() - body.body.bottom();
     const qreal distance = minimum > tolerance ? minimum : maximum < -tolerance ? maximum : 0;
@@ -262,15 +308,22 @@ bool WorldSimulation::carryEdge(qsizetype index, bool horizontal)
 
 void WorldSimulation::transfer(BodyState &body, StepEvents &events)
 {
-    if (!m_seam || !m_seam->fits(body.body))
-        return;
-    const bool crossed = body.owner == Sheet::West ? body.body.left() >= m_seam->x
-                                                   : body.body.right() <= m_seam->x;
-    if (crossed) {
-        body.owner = m_seam->other(body.owner);
+    for (const auto &seam : m_seams) {
+        if (!seam.involves(body.owner) || !seam.fits(body.body))
+            continue;
+        const qreal near = seam.vertical ? body.body.top() : body.body.left();
+        const qreal far = seam.vertical ? body.body.bottom() : body.body.right();
+        const bool crossed = body.owner == seam.first ? near >= seam.axis : far <= seam.axis;
+        if (!crossed)
+            continue;
+        body.owner = seam.other(body.owner);
         const QRectF area = window(body.owner);
-        body.body.moveLeft(qBound(area.left(), body.body.left(), area.right() - body.body.width()));
+        if (seam.vertical)
+            body.body.moveTop(qBound(area.top(), body.body.top(), area.bottom() - body.body.height()));
+        else
+            body.body.moveLeft(qBound(area.left(), body.body.left(), area.right() - body.body.width()));
         events.transferred = true;
+        return;
     }
 }
 
@@ -281,7 +334,7 @@ bool WorldSimulation::updateButtons(StepEvents &events)
         for (const Button &button : m_level.page(sheet).buttons) {
             const QRectF pad = button.rect.translated(paper(sheet).worldOrigin).intersected(window(sheet));
             for (const auto &body : m_bodies) {
-                if (occupies(body, sheet, m_seam) && intersects(body.body, pad))
+                if (occupies(body, sheet) && intersects(body.body, pad))
                     down.insert(button.id);
             }
         }
@@ -298,15 +351,31 @@ bool WorldSimulation::updateButtons(StepEvents &events)
             const QRectF rect = gate.rect.translated(paper(sheet).worldOrigin).intersected(window(sheet));
             for (qsizetype index = 0; index < m_bodies.size(); ++index) {
                 auto &body = m_bodies[index];
-                if (!occupies(body, sheet, m_seam) || !intersects(body.body, rect))
+                if (!occupies(body, sheet) || !intersects(body.body, rect))
                     continue;
-                QRectF safe = body.body;
-                const qreal previousX = body.body.center().x() - body.motionX * stepSeconds;
-                safe.moveLeft(previousX <= rect.center().x() ? rect.left() - safe.width() : rect.right());
-                if (!inside(window(body.owner), safe) || !canOccupy(index, safe))
+                const bool horizontal = gate.rect.height() >= gate.rect.width();
+                const qreal previous = horizontal ? body.body.center().x() - body.motionX * stepSeconds
+                                                  : body.body.center().y() - body.velocityY * stepSeconds;
+                const bool preferNear = previous <= (horizontal ? rect.center().x() : rect.center().y());
+                bool moved = false;
+                for (const bool near : {preferNear, !preferNear}) {
+                    QRectF safe = body.body;
+                    if (horizontal)
+                        safe.moveLeft(near ? rect.left() - safe.width() : rect.right());
+                    else
+                        safe.moveTop(near ? rect.top() - safe.height() : rect.bottom());
+                    if (!inside(window(body.owner), safe) || !canOccupy(index, safe))
+                        continue;
+                    body.body = safe;
+                    if (horizontal)
+                        body.motionX = 0;
+                    else
+                        body.velocityY = 0;
+                    moved = true;
+                    break;
+                }
+                if (!moved)
                     return false;
-                body.body = safe;
-                body.motionX = 0;
             }
         }
     }
@@ -331,7 +400,7 @@ ResetReason WorldSimulation::sweepWindows(const LevelLayout &target, StepEvents 
     for (int substep = 1; substep <= substeps; ++substep) {
         const qreal fraction = qreal(substep) / substeps;
         const LevelLayout previous = m_layout;
-        const auto oldSeam = m_seam;
+        const auto oldSeams = m_seams;
         for (Sheet sheet : sheets) {
             const int index = sheetIndex(sheet);
             const auto &from = start[index];
@@ -339,7 +408,7 @@ ResetReason WorldSimulation::sweepWindows(const LevelLayout &target, StepEvents 
             m_layout[index] = {from.worldOrigin + (to.worldOrigin - from.worldOrigin) * fraction,
                                interpolate(from.cropRect, to.cropRect, fraction)};
         }
-        m_seam = findSeam(m_level, m_layout);
+        m_seams = findSeams(m_level, m_layout);
         for (auto &body : m_bodies) {
             const auto &old = previous[sheetIndex(body.owner)];
             body.body.translate(paper(body.owner).worldOrigin - old.worldOrigin);
@@ -348,12 +417,18 @@ ResetReason WorldSimulation::sweepWindows(const LevelLayout &target, StepEvents 
             auto &body = m_bodies[index];
             const QPointF movement = paper(body.owner).worldOrigin - previous[sheetIndex(body.owner)].worldOrigin;
             const auto before = body.body.translated(-movement);
-            if (oldSeam && oldSeam->fits(before) && oldSeam->straddles(before)) {
-                const bool usable = m_seam && m_seam->fits(body.body);
-                if (!usable || !canOccupy(index, body.body)) {
-                    if (!recoverSeam(index))
+            for (const auto &old : oldSeams) {
+                if (!old.involves(body.owner) || !old.fits(before) || !old.straddles(before))
+                    continue;
+                const bool usable = std::any_of(m_seams.cbegin(), m_seams.cend(), [&](const OpenSeam &seam) {
+                    return seam.sameConnection(old) && seam.fits(body.body);
+                });
+                if (old.straddles(body.body.translated(-movement))
+                    && (!usable || !canOccupy(index, body.body))) {
+                    if (!recoverSeam(index, old))
                         return ResetReason::BrokenSeam;
                     events.seamRecovered = true;
+                    break;
                 }
             }
             if (!carryEdge(index, true) || !carryEdge(index, false))
@@ -439,6 +514,7 @@ StepEvents WorldSimulation::step(const LevelLayout &layout, MoveInput input)
         body.onGround = stopped && distance * body.gravityDir > 0;
         if (stopped)
             body.velocityY = 0;
+        transfer(body, events);
     }
     if (testHazards())
         return reset(events, ResetReason::Spikes);

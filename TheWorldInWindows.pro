@@ -1,7 +1,7 @@
 QT += widgets
 TEMPLATE = app
 TARGET = TheWorldInWindows
-VERSION = 1.2.0.0
+VERSION = 1.4.0.0
 QMAKE_TARGET_PRODUCT = "The World in Windows"
 QMAKE_TARGET_DESCRIPTION = "The World in Windows Sketchbook Puzzle"
 QMAKE_TARGET_INTERNALNAME = $$TARGET
@@ -21,9 +21,12 @@ SOURCES += src/main.cpp \
     src/core/LevelLoader.cpp \
     src/audio/SoundEngine.cpp \
     src/physics/WorldSimulation.cpp \
+    src/render/RenderCache.cpp \
     src/render/PencilAssets.cpp \
     src/render/Handwriting.cpp \
+    src/render/SketchVfx.cpp \
     src/render/SketchPainter.cpp \
+    src/ui/BackdropWindow.cpp \
     src/ui/PaperWindow.cpp \
     src/ui/TitleWindow.cpp \
     src/ui/GameController.cpp
@@ -33,9 +36,12 @@ HEADERS += src/core/Types.h \
     src/core/LevelLoader.h \
     src/audio/SoundEngine.h \
     src/physics/WorldSimulation.h \
+    src/render/RenderCache.h \
     src/render/PencilAssets.h \
     src/render/Handwriting.h \
+    src/render/SketchVfx.h \
     src/render/SketchPainter.h \
+    src/ui/BackdropWindow.h \
     src/ui/PaperWindow.h \
     src/ui/TitleWindow.h \
     src/ui/GameController.h
@@ -48,12 +54,15 @@ RESOURCES += windows_levels
 win32 {
     release_path = $$shell_quote($$shell_path($$OUT_PWD/release))
     levels_path = $$shell_quote($$shell_path($$OUT_PWD/release/levels))
+    audio_path = $$shell_quote($$shell_path($$OUT_PWD/release/audio))
     platforms_path = $$shell_quote($$shell_path($$OUT_PWD/release/platforms))
     qt_bin = $$[QT_INSTALL_BINS]
     qt_plugins = $$[QT_INSTALL_PLUGINS]
     QMAKE_POST_LINK += if not exist $$levels_path $$QMAKE_MKDIR $$levels_path $$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += if not exist $$audio_path $$QMAKE_MKDIR $$audio_path $$escape_expand(\\n\\t)
     QMAKE_POST_LINK += if not exist $$platforms_path $$QMAKE_MKDIR $$platforms_path $$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$QMAKE_COPY $$shell_quote($$shell_path($$PWD/levels/windows_levels.json)) $$levels_path $$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$QMAKE_COPY $$shell_quote($$shell_path($$PWD/audio/README.txt)) $$audio_path $$escape_expand(\\n\\t)
     runtime_files = Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll
     for(runtime, runtime_files) {
         QMAKE_POST_LINK += $$QMAKE_COPY $$shell_quote($$shell_path($$qt_bin/$$runtime)) $$release_path $$escape_expand(\\n\\t)

@@ -15,7 +15,7 @@
   - **窗边拨箱**：向内收缩窗口左右边，隔墙把远处木箱拨到压力按钮上开启闸门；
   - **双窗折纸空间**：将东楼与西楼两扇独立窗口上下错位磁吸拼合，跨窗搬运木箱并重新对齐楼层；
   - **窄条琥珀反重力窗**：自由拉窄半透明琥珀描图纸，将重木箱精准悬顶压住天花板按钮；
-- **100% 零系统字库的纯手绘笔画字引擎**：项目不调用 `QFont` / `drawText()`，全部 136 个英文、数字、符号与汉字均由 [Handwriting.cpp](./src/render/Handwriting.cpp) 逐笔手绘生成。
+- **100% 零系统字库的纯手绘笔画字引擎**由 [Handwriting.cpp](./src/render/Handwriting.cpp) 逐笔绘制 145 个可见字形。
 
 ## 关卡预览
 
@@ -27,6 +27,10 @@
 | :---: | :---: | :---: |
 | ![第3关](./verify_shots/03_fold.png) | ![第4关](./verify_shots/04_suspend.png) | ![第5关](./verify_shots/05_windows.png) |
 
+| 第 6 关 · 错尺 | 第 7 关 · 倒影双井 | 第 8 关 · 四窗转盘 |
+| :---: | :---: | :---: |
+| ![第6关](./verify_shots/06_scale.png) | ![第7关](./verify_shots/07_mirror.png) | ![第8关](./verify_shots/08_hub.png) |
+
 ## 基本操作
 
 | 操作 | 按键 / 鼠标 |
@@ -34,7 +38,7 @@
 | 移动 / 跳跃 | `A / D`（或 `← / →`）移动，`W / ↑ / 空格` 跳跃 |
 | 移动窗口 | 左键按住纸面空白处自由拖曳 |
 | 缩放窗口边框 | 左键拖曳可缩放纸页内侧 `10 px` 四边或四角 |
-| 切关 / 重置 / 返回主页 | `1`–`5` 切关 · `R` 重置 · `Esc` 返回主页（主页按 `Esc` 退出） |
+| 切关 / 重置 / 返回主页 | `1`–`8` 切关 · `R` 重置 · `Esc` 返回主页（主页按 `Esc` 退出） |
 
 ## 直接试玩（Windows）
 
@@ -53,7 +57,7 @@
   ```powershell
   .\release\TheWorldInWindows.exe --verify verify_shots
   ```
-  验证完成后会在 `verify_shots/verify.log` 写入完整 19 项回归记录与 `VERIFY_OK` 并导出全部合成验证截图。
+  验证完成后会在 `verify_shots/verify.log` 记录八关通关、物理边界与界面检查，并导出合成验证截图。
 
 ## 目录结构
 
@@ -61,7 +65,7 @@
 .
 ├── TheWorldInWindows.pro       # Qt 6 / C++17 工程文件与自动部署配置
 ├── levels/
-│   └── windows_levels.json     # 5 关数据驱动配置文件
+│   └── windows_levels.json     # 八关数据驱动配置文件
 ├── src/
 │   ├── main.cpp                # 程序入口与 --verify 自动化验证套件
 │   ├── core/                   # 类型契约、关卡数据模型与 JSON 加载器

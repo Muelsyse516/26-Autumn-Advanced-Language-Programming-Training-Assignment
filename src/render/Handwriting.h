@@ -35,6 +35,7 @@ public:
     Audit(const Audit &) = delete;
     Audit &operator=(const Audit &) = delete;
     const QVector<DrawRecord> &records() const { return m_records; }
+    static bool recording();
 
 private:
     friend void draw(QPainter &, const Layout &, const QColor &);
@@ -49,5 +50,6 @@ Layout layout(QStringView text, qreal height, const QTransform &pose = {});
 Layout fit(QStringView text, qreal height, const QRectF &area,
            Qt::Alignment alignment = Qt::AlignLeft | Qt::AlignVCenter,
            const QTransform &pose = {});
+Layout fitCached(QStringView text, qreal height, const QRectF &area, Qt::Alignment alignment);
 void draw(QPainter &painter, const Layout &layout, const QColor &color);
 }

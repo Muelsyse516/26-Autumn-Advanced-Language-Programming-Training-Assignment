@@ -1,5 +1,8 @@
 #include "render/Handwriting.h"
 
+#include <QHashFunctions>
+#include <unordered_map>
+
 #include <QDebug>
 #include <QHash>
 #include <QPainter>
@@ -94,6 +97,7 @@ const QHash<QChar, Glyph> glyphs{
     {u'✓', {.75, "27 6C E3"}},
     {u'○', {.75, "83 44 27 2A 4C 8D CC EA E7 C4 83"}},
     {u'⌂', {.80, "17 82 E7|47 4D CD C7"}},
+    {u'♪', {.68, "8B 82 D4 E6|8B 6A 3B 2C 4D 7D 8B"}},
 
     // Hand-plotted Chinese centerlines in writing order, with room between radicals.
     {u'开', {.94, "32 D2|16 E6|52 57 4A 1E|A2 AE"}},
@@ -154,12 +158,21 @@ const QHash<QChar, Glyph> glyphs{
     {u'页', {.94, "12 E2|82 64|34 3B|34 C4 CB|86 89 7B 4D 1E|9B BD DE"}},
     {u'完', {.94, "71 92|23 15|23 D3 C5|46 B6|18 E8|68 6A 4D 1E|A8 AD BE EE EC"}},
     {u'结', {.94, "31 14 45|42 27 16 47|29 4A 1D|63 E3|A1 A6|76 D6|79 7D|79 D9 DD|7D DD"}},
+    {u'错', {.94, "31 23 14|23 63|25 55|17 67|37 3D 5B|72 D2|81 85|C1 C5|65 E5|77 7D|77 D7 DD|79 D9|7D DD"}},
+    {u'尺', {.94, "32 39 2C 1E|32 D2 D6|36 D6|76 98 BB EE"}},
+    {u'倒', {.94, "41 33 16|33 3E|51 B1|72 53 54 A4|94 B5|56 A6|76 7B|4C AB|C4 C9|E1 ED DD"}},
+    {u'影', {.94, "21 25|21 A1 A5|23 A3|25 A5|54 66|16 B6|38 3A|38 98 9A|3A 9A|6A 6D 4E|4B 2D|8B AD|E2 D3 B5|E6 D7 B9|EA DC 9E"}},
+    {u'双', {.94, "13 63 57 48 2B 1D|24 47 6B|83 E3 D7 B9 8D|85 98 BB EE"}},
+    {u'四', {.94, "22 2D|22 D2 DD|52 56 48 38|A2 A7 C7|2D DD"}},
+    {u'窗', {.94, "71 82|23 15|23 D3 C5|64 46|94 B6|38 3E|38 D8 DE|3E DE|87 68 49|68 B8 AA 6C|6A 9C"}},
+    {u'转', {.94, "13 63|41 25 27 67|53 5E|1A 6A|82 D2|A1 96|75 E5|96 D8 AA|9A CC"}},
+    {u'盘', {.94, "61 52|42 46 39|42 B2 B8 A9|63 84|16 E6|65 87|3A 3D|3A DA DD|6A 6D|AA AD|1D ED"}},
 };
 
 constexpr QStringView characters =
-    u"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789←→↑↓/·—…[]()×✓○⌂ "
+    u"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789←→↑↓/·—…[]()×✓○⌂♪ "
     u"开始游戏继续选择关卡退出手账教程返回裁切世界竖井升降机折纸大楼悬顶之重终幕"
-    u"空格抬底刺放收边拨箱全部通再玩一次主页完结";
+    u"空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘";
 
 thread_local Audit *activeAudit = nullptr;
 
@@ -300,6 +313,44 @@ Audit::Audit(const QPainter *painter) : m_painter(painter), m_previous(activeAud
 Audit::~Audit()
 {
     activeAudit = m_previous;
+}
+
+bool Audit::recording()
+{
+    return activeAudit != nullptr;
+}
+
+Layout fitCached(QStringView text, qreal height, const QRectF &area, Qt::Alignment alignment)
+{
+    struct Key {
+        QString text;
+        qreal height;
+        QRectF area;
+        Qt::Alignment alignment;
+
+        bool operator==(const Key &other) const
+        {
+            return text == other.text && height == other.height && area.x() == other.area.x()
+                && area.y() == other.area.y() && area.size() == other.area.size()
+                && alignment == other.alignment;
+        }
+        size_t hash(size_t seed) const
+        {
+            return qHashMulti(seed, text, height, area.x(), area.y(), area.width(), area.height(), int(alignment));
+        }
+    };
+    // Cap the many intermediate heading widths produced during a drag.
+    struct KeyHash {
+        size_t operator()(const Key &key) const { return key.hash(0); }
+    };
+    static thread_local std::unordered_map<Key, Layout, KeyHash> layouts;
+    if (layouts.size() >= 256)
+        layouts.clear();
+    Key key{text.toString(), height, area, alignment};
+    const auto it = layouts.find(key);
+    if (it != layouts.end())
+        return it->second;
+    return layouts.emplace(std::move(key), fit(text, height, area, alignment)).first->second;
 }
 
 QStringView repertoire()

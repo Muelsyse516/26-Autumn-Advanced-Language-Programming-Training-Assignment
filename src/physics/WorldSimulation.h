@@ -4,8 +4,7 @@
 
 #include <QSet>
 
-std::optional<OpenSeam> findSeam(const LevelData &level, const LevelLayout &layout,
-                                 qreal maximumGap = seamGap);
+QList<OpenSeam> findSeams(const LevelData &level, const LevelLayout &layout, qreal maximumGap = seamGap);
 QRectF resizeCrop(const QRectF &crop, const PaperSize &paper, Qt::Edges edges, QPointF delta);
 
 enum class ResetReason { None, Spikes, Crush, BrokenSeam, ClosingGate };
@@ -41,7 +40,8 @@ public:
     const LevelLayout &layout() const { return m_layout; }
     const PaperState &paper(Sheet sheet) const { return m_layout[sheetIndex(sheet)]; }
     QRectF window(Sheet sheet) const { return paper(sheet).worldRect(); }
-    const std::optional<OpenSeam> &seam() const { return m_seam; }
+    const QList<OpenSeam> &seams() const { return m_seams; }
+    bool occupies(const BodyState &body, Sheet sheet) const;
     bool pressed(const QString &id) const { return m_pressed.contains(id); }
     bool completed() const { return m_completed; }
     int facing() const { return m_facing; }
@@ -49,11 +49,11 @@ public:
     qreal time() const { return m_ticks * stepSeconds; }
 
 private:
-    QRectF bounds(const BodyState &body) const;
+    QRectF axisBounds(const BodyState &body, bool horizontal) const;
     bool sharesSheet(const BodyState &a, const BodyState &b) const;
     QList<QRectF> obstacles(const BodyState &body, bool hazards = false) const;
     bool canOccupy(qsizetype index, const QRectF &candidate) const;
-    bool recoverSeam(qsizetype index);
+    bool recoverSeam(qsizetype index, const OpenSeam &broken);
     bool carryEdge(qsizetype index, bool horizontal);
     qreal moveAxis(qsizetype index, qreal distance, bool horizontal, int pushes = 0);
     void transfer(BodyState &body, StepEvents &events);
@@ -65,7 +65,7 @@ private:
     LevelData m_level;
     LevelLayout m_initial;
     LevelLayout m_layout;
-    std::optional<OpenSeam> m_seam;
+    QList<OpenSeam> m_seams;
     QList<BodyState> m_bodies;
     QSet<QString> m_pressed;
     bool m_completed = false;
