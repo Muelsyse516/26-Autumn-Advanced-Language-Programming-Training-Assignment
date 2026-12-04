@@ -976,7 +976,7 @@ void verifySeamAxes(QTextStream &out)
 
 void verifyControls(Run &run, QTextStream &out)
 {
-    for (int i = 1; i <= stageCount; ++i) {
+    for (int i = 1; i <= nativeStageCount; ++i) {
         run.stage(i);
         for (Sheet sheet : sheets) {
             auto &window = run.paper(sheet);
@@ -1012,7 +1012,7 @@ void verifyControls(Run &run, QTextStream &out)
     run.check(run.world().window(Sheet::East).topLeft() == QPointF(360, 190)
               && run.world().seams().size() == 2, "East failed to snap independently on both axes");
     const auto corner = [&](CornerAction action) { return PaperWindow::cornerButton(run.paper().size(), action).center().toPoint(); };
-    for (int chapter = 1; chapter <= stageCount; ++chapter) {
+    for (int chapter = 1; chapter <= nativeStageCount; ++chapter) {
         run.stage(6);
         const auto action = static_cast<CornerAction>(static_cast<int>(CornerAction::Stage1) + chapter - 1);
         run.drag(Sheet::West, corner(action), {});
@@ -1092,7 +1092,7 @@ void verifyCropLabels(Run &run, QTextStream &out)
         SketchPainter::paint(painter, Sheet::West, run.world().window(Sheet::West), run.world());
         painter.end();
         const QString scene = QStringLiteral("stage 1 at %1x%2").arg(size.width()).arg(size.height());
-        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "R",
+        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "7", "8", "R",
                              QStringLiteral("♪"), QStringLiteral("×"), QStringLiteral("01")};
         assertPainted(device, drawn, expected, scene);
         for (const auto &record : drawn.records())
@@ -1240,22 +1240,26 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
         titleClick(1);
         assertTitle(game, AppScreen::TitleChapters);
         titleClick(chapter);
-        require(game.world().level().number == chapter + 1, "chapter grid hit target opened the wrong stage");
+        require(game.world().level().title == QStringLiteral("%1").arg(chapter + 1, 2, 10, QLatin1Char('0'))
+                    && game.isStageTutorial() == (chapter >= nativeStageCount),
+                "chapter grid hit target opened the wrong stage or phase");
     }
     tap(west, Qt::Key_Escape);
     assertTitle(game, AppScreen::TitleHome);
     titleClick(1);
     tap(title, Qt::Key_Right);
-    for (int row = 0; row < 2; ++row)
+    for (int row = 0; row < (stageCount - 1) / 2; ++row)
         tap(title, Qt::Key_Down);
     tap(title, Qt::Key_Return);
-    require(game.world().level().number == stageCount, "keyboard grid navigation missed Stage 06");
+    require(game.world().level().title == QStringLiteral("%1").arg(stageCount, 2, 10, QLatin1Char('0'))
+                && game.isStageTutorial(), "keyboard grid navigation missed the last stage tutorial");
     out << "PASS title  focused default launch, 580x380 framing, drag, live animation, mouse and keyboard chapter"
            " navigation, Esc pause, stage 2 state/focus/clock resume, Home control and stage 1" << Qt::endl;
 }
 
 void verifyCompletionNavigation(Levels levels, QTextStream &out)
 {
+    levels.stages.resize(nativeStageCount);
     // Flags beside the spawn make the delayed transition and journal repeatable with a live timer.
     levels.stages[0].pages[sheetIndex(Sheet::West)].flag = QPointF(62, 288);
     levels.stages[0].pages[sheetIndex(Sheet::East)].flag.reset();
@@ -1338,8 +1342,8 @@ void verifyNotes(const Levels &levels, const QByteArray &json, const QString &ap
     const auto fallback = loadLevels(QDir(applicationDirectory).filePath(QStringLiteral("levels/windows_levels.json")));
     const auto stages = QJsonDocument::fromJson(json).object().value(QStringLiteral("stages")).toArray();
     require(fallback.stages.size() == stageCount && fallback.source == QStringLiteral(":/levels/windows_levels.json")
-            && stages.size() == stageCount, "embedded fallback did not load all eight levels");
-    for (int i = 1; i < stageCount; ++i) {
+            && stages.size() == nativeStageCount, "embedded fallback did not load all levels");
+    for (int i = 1; i < nativeStageCount; ++i) {
         const auto note = stages[i].toObject().value(QStringLiteral("note"));
         require(note.isString() && note.toString().isEmpty()
                 && levels.stages[i].note.isEmpty() && fallback.stages[i].note.isEmpty(),
@@ -1349,7 +1353,7 @@ void verifyNotes(const Levels &levels, const QByteArray &json, const QString &ap
 
 void verifyPaintedLabels(const Levels &levels, QTextStream &out)
 {
-    for (auto level : levels.stages) {
+    for (auto level : levels.stages.sliced(0, nativeStageCount)) {
         level.note = QStringLiteral("抬底");
         WorldSimulation world;
         world.start(level, placeLevel(level, workSize));
@@ -1364,7 +1368,7 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
             painter.end();
             QStringList expected;
             if (!isLens(sheet) && sheet == Sheet::West) {
-                expected << QStringLiteral("⌂") << "1" << "2" << "3" << "4" << "5" << "6"
+                expected << QStringLiteral("⌂") << "1" << "2" << "3" << "4" << "5" << "6" << "7" << "8"
                          << "R" << QStringLiteral("♪") << QStringLiteral("×")
                          << QStringLiteral("%1").arg(level.number, 2, 10, QLatin1Char('0'));
             }
@@ -1385,7 +1389,7 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
         Handwriting::Audit ink(&painter);
         SketchPainter::paint(painter, Sheet::West, content, narrow, {}, nullptr, {}, false, false, &hudAuditCache);
         painter.end();
-        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "R",
+        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "7", "8", "R",
                              QStringLiteral("♪"), QStringLiteral("×"), QStringLiteral("03")};
         assertPainted(device, ink, expected, QStringLiteral("West width %1").arg(width));
         const auto heading = ink.records().last().inkBounds;
@@ -1401,7 +1405,7 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
                     "control ink overlaps at narrow West width");
         }
     }
-    out << "PASS painter  six stage numbers, receiver labels, mute pill and control spacing" << Qt::endl;
+    out << "PASS painter  eight stage numbers, receiver labels, mute pill and control spacing" << Qt::endl;
 }
 
 void verifyPaintedCover(const Levels &levels, QTextStream &out)
@@ -1418,7 +1422,8 @@ void verifyPaintedCover(const Levels &levels, QTextStream &out)
         painter.end();
         assertPainted(device, ink, {"The World in", "Windows",
                       canResume ? QStringLiteral("继续游戏") : QStringLiteral("开始游戏"),
-                      QStringLiteral("选择关卡"), QStringLiteral("退出"), QStringLiteral("0/6"), QStringLiteral("♪")}, "cover");
+                      QStringLiteral("选择关卡"), QStringLiteral("退出"),
+                      QStringLiteral("0/%1").arg(levels.stages.size()), QStringLiteral("♪")}, "cover");
         require(ink.records()[0].inkBounds.bottom() < ink.records()[1].inkBounds.top()
                 && ink.records()[1].inkBounds.bottom() < title.logicalButtonRect(0).top(),
                 "the two cover lines overlap or intersect navigation");
@@ -1439,7 +1444,8 @@ void verifyPaintedCover(const Levels &levels, QTextStream &out)
     Handwriting::Audit ink(&painter);
     SketchPainter::paintTitle(painter, title, 0);
     painter.end();
-    QStringList expected{QStringLiteral("关卡手账"), QStringLiteral("2/6"), QStringLiteral("♪")};
+    QStringList expected{QStringLiteral("关卡手账"), QStringLiteral("2/%1").arg(levels.stages.size()),
+                         QStringLiteral("♪")};
     for (qsizetype i = 0; i < levels.stages.size(); ++i) {
         expected << QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0'));
         if (i == 0 || i == 5)
@@ -1469,7 +1475,9 @@ void verifyRepertoire(const QDir &directory, QTextStream &out)
     const QString expected = QStringLiteral(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789←→↑↓/·—…[]()×✓○⌂♪ "
         "开始游戏继续选择关卡退出手账教程返回裁切世界竖井升降机折纸大楼悬顶之重终幕"
-        "空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘拖动右合拼");
+        "空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘拖动右合拼"
+        "隙浮桥初印描图盖住实线样板松取已把迹到虚缺口成形未对准被挡走跳上体前往点可改时会替换原进入第置"
+        "痕廊靠翻面按或针左内有物不清后先");
     require(SketchPainter::supportsInterface() && Handwriting::repertoire() == expected
             && !Handwriting::isSupported(u"XYZ?") && !Handwriting::isSupported(u"\n"),
             "required characters, UI copy or missing-glyph rejection failed");
@@ -2217,6 +2225,1702 @@ void verifyRenderPerf(const Levels &levels, QTextStream &out)
     out << "PASS render perf  120 warm + 600 sampled native frames per scene, paint and cadence within budget" << Qt::endl;
 }
 
+int verifyBorrowStep(const QString &output)
+{
+    const QDir dir(QDir::current().absoluteFilePath(output));
+    if (!QDir().mkpath(dir.absolutePath()))
+        return 1;
+    QFile log(dir.filePath("verify.log"));
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Text))
+        return 1;
+    QTextStream out(&log);
+    try {
+        const auto level = createBorrowStepLevel();
+        require(level.inkPuzzle.has_value() && level.goalStyle == GoalStyle::BridgeCorner
+                    && Handwriting::isSupported(level.title)
+                    && Handwriting::isSupported(QStringLiteral("手账收纸 · Bridge")),
+                "Act 1 level spec, goal style, or handwriting copy invalid");
+        const auto &ink = *level.inkPuzzle;
+        require(!level.horizontalPaperTravel && level.westLiftLatch.isEmpty(),
+                "Act 1 should not use forced horizontal rail or lift latch");
+        require(level.paper(Sheet::East).resizeEdges == Qt::BottomEdge,
+                "Act 1 East paper should expose bottom-edge cropping");
+
+        GameController game(loadLevels(QCoreApplication::applicationDirPath()), QRect(QPoint(), workSize));
+        auto &west = game.window(Sheet::West);
+        game.startInkPrototype(false, true);
+        const auto &world = game.world();
+
+        const auto shot = [&](const QString &name) {
+            require(SketchPainter::desktop(captureSize, world).save(dir.filePath(name)), "screenshot failed");
+        };
+        const auto dragPaper = [&](Sheet sheet, QPointF targetTopLeft) {
+            auto &win = game.window(sheet);
+            const QPoint local(35, 35);
+            const QPoint start = win.mapToGlobal(local);
+            const QPoint end = game.screenRect(QRectF(targetTopLeft, QSizeF(1, 1))).topLeft() + local;
+            mouse(win, QEvent::MouseButtonPress, start);
+            mouse(win, QEvent::MouseMove, end);
+            mouse(win, QEvent::MouseButtonRelease, end);
+            return game.fixedStep();
+        };
+        const auto cropEastBottom = [&](qreal targetHeight) {
+            auto &win = game.window(Sheet::East);
+            const qreal current = world.paper(Sheet::East).cropRect.height();
+            const QPoint local(win.width() / 2, win.height() - 3);
+            const QPoint start = win.mapToGlobal(local);
+            const QPoint end = start + QPoint(0, qRound((targetHeight - current) * game.displayScale()));
+            mouse(win, QEvent::MouseButtonPress, start);
+            mouse(win, QEvent::MouseMove, end);
+            mouse(win, QEvent::MouseButtonRelease, end);
+            return game.fixedStep();
+        };
+        const auto take = [&] {
+            const auto wOrigin = world.paper(Sheet::West).worldOrigin;
+            require(dragPaper(Sheet::Lens, wOrigin + ink.templateRect.topLeft() - QPointF(18, 29)).inkAction
+                        == InkAction::Captured,
+                    "Mouse did not capture ink template");
+        };
+        const auto place = [&](QRectF dest) {
+            const auto wOrigin = world.paper(Sheet::West).worldOrigin;
+            return dragPaper(Sheet::Lens, world.window(Sheet::Lens).topLeft()
+                                 + dest.topLeft() + wOrigin - world.inkCarryWorldRect().topLeft()).inkAction;
+        };
+        const auto snapEast = [&](qreal dy) {
+            const QRectF w = world.window(Sheet::West);
+            dragPaper(Sheet::East, QPointF(w.right() + 6, w.top() + dy));
+            require(world.seams().size() == 1
+                    && closeTo(world.window(Sheet::East).left(), w.right())
+                    && closeTo(world.window(Sheet::East).top(), w.top() + dy),
+                    QStringLiteral("East did not magnetically snap at dy=%1").arg(dy));
+        };
+        const auto localLeft = [&] {
+            return world.player().body.left() - world.paper(world.player().owner).worldOrigin.x();
+        };
+        const auto localFeet = [&] {
+            return world.player().body.bottom() - world.paper(world.player().owner).worldOrigin.y();
+        };
+        const auto crateLocalLeft = [&] {
+            const auto &c = world.crate(0);
+            return c.body.left() - world.paper(c.owner).worldOrigin.x();
+        };
+        const auto crateLocalFeet = [&] {
+            const auto &c = world.crate(0);
+            return c.body.bottom() - world.paper(c.owner).worldOrigin.y();
+        };
+        const auto settle = [&](int ticks, bool allowReset = false) {
+            ResetReason reset = ResetReason::None;
+            for (int i = 0; i < ticks && reset == ResetReason::None && !world.completed(); ++i)
+                reset = game.fixedStep().reset;
+            require(allowReset || reset == ResetReason::None, "Unexpected reset while settling");
+            return reset;
+        };
+        const auto walkUntil = [&](int dir, const auto &done, const QString &msg, int maxTicks = 280) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            key(west, code, true);
+            for (int i = 0; i < maxTicks && !done() && !world.completed(); ++i) {
+                const auto ev = game.fixedStep();
+                require(ev.reset == ResetReason::None, msg + QStringLiteral(" (unexpected reset)"));
+            }
+            key(west, code, false);
+            require(done() || world.completed(),
+                    msg + QStringLiteral(" owner=%1 x=%2 feet=%3")
+                        .arg(sheetIndex(world.player().owner)).arg(localLeft()).arg(localFeet()));
+        };
+        const auto jumpRun = [&](int dir, int moveTicks, int settleTicks = 0, bool allowReset = false) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            if (dir != 0)
+                key(west, code, true);
+            key(west, Qt::Key_Space, true);
+            const auto first = game.fixedStep();
+            key(west, Qt::Key_Space, false);
+            require(first.jumped, "Expected grounded jump");
+            ResetReason reset = first.reset;
+            for (int i = 0; i < moveTicks && reset == ResetReason::None && !world.completed(); ++i)
+                reset = game.fixedStep().reset;
+            if (dir != 0)
+                key(west, code, false);
+            for (int i = 0; i < settleTicks && reset == ResetReason::None && !world.completed(); ++i)
+                reset = game.fixedStep().reset;
+            require(allowReset || reset == ResetReason::None, "Unexpected reset during jump");
+            return reset;
+        };
+        const auto hopOverStartCrate = [&] {
+            walkUntil(1, [&] { return localLeft() >= 110.0; }, "Walk to start crate failed");
+            jumpRun(1, 22, 26);
+            require(world.player().owner == Sheet::West && closeTo(localFeet(), 324.0)
+                        && localLeft() > 188.0 && localLeft() < 236.0,
+                    "Hop over start crate did not land cleanly between crate and roof");
+        };
+
+        // 1. Initial layout, bounds, crate/button/gate setup
+        const QRectF work(QPointF(), workSize);
+        for (Sheet s : {Sheet::West, Sheet::East, Sheet::Lens})
+            require(work.contains(world.window(s)), "Initial window clipped outside 853x440 work area");
+        require(!world.window(Sheet::West).intersects(world.window(Sheet::East))
+                && !world.window(Sheet::East).intersects(world.window(Sheet::Lens)),
+                "Initial windows overlap");
+        require(world.crateCount() == 1 && world.seams().isEmpty() && !world.pressed(QStringLiteral("A"))
+                && !level.page(Sheet::East).buttons.isEmpty() && !level.page(Sheet::West).gates.isEmpty(),
+                "Act 1 should start with 1 crate, Button A, Gate A, and no initial seam");
+        shot("01-start.png");
+
+        // 2. Anti-skip: without low bridge, player cannot jump across West's lower tunnel pit into cropped East
+        require(cropEastBottom(188.0).reset == ResetReason::None
+                    && closeTo(world.paper(Sheet::East).cropRect.height(), 188.0),
+                "Bottom-edge crop of East failed");
+        snapEast(136.0);
+        hopOverStartCrate();
+        walkUntil(1, [&] { return localLeft() >= 244.0; }, "Walk under tunnel roof failed");
+        require(jumpRun(1, 45, 0, true) == ResetReason::Spikes && world.player().owner == Sheet::West,
+                "Player bypassed missing low bridge into East");
+
+        // 3. Anti-skip & occupied-slot protection: uncropped East spikes reject crate entry; occupied low slot refuses reprint
+        take();
+        require(place(ink.targetRect) == InkAction::Stamped, "Low bridge not stamped");
+        snapEast(36.0); // East height=288 aligned to West y=324, spikes still exposed
+        walkUntil(1, [&] { return crateLocalLeft() >= 290.0; }, "Push crate onto low bridge failed");
+        take();
+        require(place(ink.alternateTarget) == InkAction::BlockedByBody
+                    && world.ink().stampedLocalRect == ink.targetRect,
+                "Removed low bridge while crate/player occupied it");
+        key(west, Qt::Key_D, true);
+        ResetReason spikeHit = ResetReason::None;
+        for (int i = 0; i < 160 && spikeHit == ResetReason::None; ++i)
+            spikeHit = game.fixedStep().reset;
+        key(west, Qt::Key_D, false);
+        require(spikeHit == ResetReason::Spikes, "Uncropped East bottom spikes did not stop naive entry");
+
+        // 4. Plausible-looking false route #1 & #2 + safe recovery without pressing R:
+        //    Enter cropped East WITHOUT the crate, lift to Button A (Gate A opens only while standing on it),
+        //    attempt to exit while still cropped high at y=120 (blocked by East upper-left wall),
+        //    then un-crop back to 188 and walk safely back to West start to fetch the crate.
+        take();
+        require(place(ink.targetRect) == InkAction::Stamped, "Low bridge stamp for false route failed");
+        require(cropEastBottom(188.0).reset == ResetReason::None, "Crop East for false route failed");
+        snapEast(136.0);
+        hopOverStartCrate();
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 44.0; },
+                  "Walk solo into cropped East failed");
+        require(cropEastBottom(120.0).reset == ResetReason::None
+                    && closeTo(localFeet(), 120.0),
+                "Solo crop-lift to East upper deck failed");
+        walkUntil(1, [&] { return world.pressed(QStringLiteral("A")); }, "Solo step onto Button A failed");
+        walkUntil(-1, [&] { return localLeft() <= 40.0; }, "Step off Button A failed");
+        require(!world.pressed(QStringLiteral("A")), "Gate A stayed open after player left Button A");
+        snapEast(72.0); // Align East's high crop (120) directly to West's upper doorway (192)
+        key(west, Qt::Key_A, true);
+        for (int i = 0; i < 40; ++i)
+            require(game.fixedStep().reset == ResetReason::None, "Unexpected reset at high-crop wall check");
+        key(west, Qt::Key_A, false);
+        require(world.player().owner == Sheet::East && localLeft() >= 17.5,
+                "High-cropped East allowed exiting through upper-left seam wall");
+        // Recover cleanly back to West without resetting!
+        require(cropEastBottom(188.0).reset == ResetReason::None, "Un-crop East for recovery failed");
+        settle(32);
+        require(closeTo(localFeet(), 188.0), "Player did not land on un-cropped East floor");
+        snapEast(136.0);
+        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 240.0; },
+                  "Could not safely recover from East back to West start floor");
+
+        // 5. Reset check & Plausible false route #3:
+        //    Open Gate A with the crate, un-crop & realign East to West's upper doorway,
+        //    but attempt to cross West's upper chasm WITHOUT re-stamping Slot 2 -> falls safely onto Start Floor.
+        tap(west, Qt::Key_R);
+        require(!world.ink().stamped && !world.ink().hasCarry
+                    && closeTo(world.paper(Sheet::East).cropRect.height(), 288.0)
+                    && world.player().owner == Sheet::West && closeTo(localLeft(), 40.0),
+                "R did not cleanly reset Act 1 state and East crop");
+        take();
+        require(place(ink.targetRect) == InkAction::Stamped, "Low bridge stamp for upper-gap test failed");
+        require(cropEastBottom(188.0).reset == ResetReason::None, "East crop for upper-gap test failed");
+        snapEast(136.0);
+        walkUntil(1, [&] {
+            return world.player().owner == Sheet::East && world.crate(0).owner == Sheet::East
+                && localLeft() >= 38.0;
+        }, "Push crate into East lift shaft failed", 300);
+        require(cropEastBottom(120.0).reset == ResetReason::None
+                    && closeTo(localFeet(), 120.0) && closeTo(crateLocalFeet(), 120.0),
+                "Crop-lift did not carry both player and crate to East Button A deck");
+        walkUntil(1, [&] { return world.pressed(QStringLiteral("A")) && crateLocalLeft() >= 174.0; },
+                  "Push crate onto Button A failed");
+        walkUntil(-1, [&] { return localLeft() <= 56.0; }, "Step back into East lift shaft failed");
+        require(cropEastBottom(188.0).reset == ResetReason::None, "Un-crop East after pressing Button A failed");
+        settle(32);
+        require(world.pressed(QStringLiteral("A")) && closeTo(localFeet(), 188.0)
+                    && closeTo(crateLocalFeet(), 120.0),
+                "Un-cropping East did not preserve crate on Button A while dropping player to doorway");
+        snapEast(4.0); // Realign SAME cropped edge (188) to West upper doorway (192)
+        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 372.0; },
+                  "Could not enter unlocked Gate A onto West upper threshold");
+        require(closeTo(localFeet(), 192.0), "Unexpected West upper threshold height");
+        jumpRun(-1, 55, 25);
+        require(!world.completed() && world.player().owner == Sheet::West && closeTo(localFeet(), 324.0),
+                "Crossed West upper chasm without stamping Slot 2 or failed to fall safely to start floor");
+
+        // 6. Clean end-to-end solution route to Bridge Pattern Paper Corner
+        tap(west, Qt::Key_R);
+        take();
+        require(place(ink.targetRect) == InkAction::Stamped, "Solution low bridge stamp failed");
+        require(cropEastBottom(188.0).reset == ResetReason::None, "Solution East initial crop failed");
+        snapEast(136.0);
+        shot("02-crop-low-seam.png");
+        walkUntil(1, [&] {
+            return world.player().owner == Sheet::East && world.crate(0).owner == Sheet::East
+                && localLeft() >= 38.0;
+        }, "Solution push crate into East lift shaft failed", 300);
+        require(cropEastBottom(120.0).reset == ResetReason::None
+                    && closeTo(localFeet(), 120.0) && closeTo(crateLocalFeet(), 120.0),
+                "Solution crop-lift to Button A deck failed");
+        shot("03-east-lift.png");
+        walkUntil(1, [&] { return world.pressed(QStringLiteral("A")) && crateLocalLeft() >= 174.0; },
+                  "Solution push crate onto Button A failed");
+        walkUntil(-1, [&] { return localLeft() <= 56.0; }, "Solution return to East shaft failed");
+        require(cropEastBottom(188.0).reset == ResetReason::None, "Solution un-crop East failed");
+        settle(32);
+        require(world.pressed(QStringLiteral("A")) && closeTo(localFeet(), 188.0),
+                "Solution Button A or cropped floor state wrong after un-crop");
+        take();
+        require(place(ink.alternateTarget) == InkAction::Stamped
+                    && world.ink().stampedLocalRect == ink.alternateTarget,
+                "Solution reprint from low bridge to upper bridge failed");
+        dragPaper(Sheet::Lens, QPointF(674, 12));
+        snapEast(4.0);
+        shot("04-realigned-upper-seam.png");
+        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 236.0; },
+                  "Solution crossing through Gate A and upper ink bridge failed");
+        require(closeTo(localFeet(), 192.0), "Unexpected height on West upper ink bridge");
+        jumpRun(-1, 45, 5);
+        require(world.player().owner == Sheet::West && closeTo(localFeet(), 192.0) && localLeft() < 144.0,
+                "Solution jump onto Bridge Corner ledge failed");
+        if (!world.completed())
+            walkUntil(-1, [&] { return world.completed(); }, "Solution did not collect Bridge Pattern Paper Corner");
+        require(world.completed() && world.player().owner == Sheet::West,
+                "Bridge Pattern Paper Corner not collected");
+        shot("05-finish.png");
+
+        out << "PASS layout clear, bottom-edge crop removes East spikes, tunnel blocks skip without low bridge, "
+               "occupied bridge protected, solo Button A + high-crop wall false route safely recoverable, "
+               "R reset clean, unprinted upper chasm safely blocks skip, full crate-lift + cropped-edge realignment + "
+               "reprint route collects Bridge Pattern Paper Corner\n"
+            << "VERIFY_BORROW_OK" << Qt::endl;
+        return 0;
+    } catch (const std::exception &ex) {
+        out << "VERIFY_BORROW_FAIL " << ex.what() << Qt::endl;
+        return 1;
+    }
+}
+
+int verifyVerso(const QString &output)
+{
+    const QDir dir(QDir::current().absoluteFilePath(output));
+    if (!QDir().mkpath(dir.absolutePath()))
+        return 1;
+    QFile log(dir.filePath("verify.log"));
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Text))
+        return 1;
+    QTextStream out(&log);
+    try {
+        const auto level = createVersoLevel();
+        require(level.verso.has_value() && !level.inkPuzzle.has_value()
+                    && level.goalStyle == GoalStyle::CreaseCorner
+                    && !level.paper(Sheet::Lens).enabled(),
+                "Act 2 level spec, goal style, or lens absence invalid");
+        for (const QString &copy : {
+                 level.title,
+                 QStringLiteral("02  折痕回廊"),
+                 QStringLiteral("手账收纸 · Verso"),
+                 QStringLiteral("R 再玩一次 · Esc 退出"),
+                 QStringLiteral("拖空页靠折痕边 · F 翻面"),
+                 QStringLiteral("按 F 或点回形针 · 左右翻面"),
+                 QStringLiteral("页内有物 · 不可翻面"),
+                 QStringLiteral("页内有物 · 清空后再翻面"),
+                 QStringLiteral("先靠折痕边 · 再按 F 翻面"),
+             }) {
+            require(Handwriting::isSupported(copy), "Unsupported Act 2 handwriting copy: " + copy);
+        }
+
+        GameController game(loadLevels(QCoreApplication::applicationDirPath()), QRect(QPoint(), workSize));
+        game.startVerso(false);
+        auto &west = game.window(Sheet::West);
+        const auto &world = game.world();
+
+        const auto shot = [&](const QString &name) {
+            require(SketchPainter::desktop(captureSize, world, &game.vfx()).save(dir.filePath(name)),
+                    "Act 2 screenshot failed: " + name);
+        };
+        const auto dragPaper = [&](Sheet sheet, QPointF targetTopLeft) {
+            auto &win = game.window(sheet);
+            const QPoint local(80, 48);
+            const QPoint start = win.mapToGlobal(local);
+            const QPoint end = game.screenRect(QRectF(targetTopLeft, QSizeF(1, 1))).topLeft() + local;
+            mouse(win, QEvent::MouseButtonPress, start);
+            mouse(win, QEvent::MouseMove, end);
+            mouse(win, QEvent::MouseButtonRelease, end);
+            return game.fixedStep();
+        };
+        const auto pressF = [&] {
+            tap(west, Qt::Key_F);
+            return game.fixedStep();
+        };
+        const auto clickClip = [&](Sheet sheet) {
+            auto &win = game.window(sheet);
+            const QRectF clip = SketchPainter::versoClipRect(sheet, world.window(sheet), world);
+            require(!clip.isEmpty(), "Expected clickable Verso paperclip rect");
+            const QPoint local = win.toWidget(clip.center()).toPoint();
+            const QPoint global = win.mapToGlobal(local);
+            mouse(win, QEvent::MouseButtonPress, global);
+            mouse(win, QEvent::MouseButtonRelease, global);
+            return game.fixedStep();
+        };
+        const auto localLeft = [&] {
+            return world.player().body.left() - world.paper(world.player().owner).worldOrigin.x();
+        };
+        const auto localRight = [&] {
+            return world.player().body.right() - world.paper(world.player().owner).worldOrigin.x();
+        };
+        const auto localFeet = [&] {
+            return world.player().body.bottom() - world.paper(world.player().owner).worldOrigin.y();
+        };
+        const auto crateLocalLeft = [&] {
+            const auto &c = world.crate(0);
+            return c.body.left() - world.paper(c.owner).worldOrigin.x();
+        };
+        const auto crateLocalRight = [&] {
+            const auto &c = world.crate(0);
+            return c.body.right() - world.paper(c.owner).worldOrigin.x();
+        };
+        const auto crateLocalFeet = [&] {
+            const auto &c = world.crate(0);
+            return c.body.bottom() - world.paper(c.owner).worldOrigin.y();
+        };
+        const auto settle = [&](int ticks) {
+            for (int i = 0; i < ticks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset while settling");
+        };
+        const auto walkUntil = [&](int dir, const auto &done, const QString &msg, int maxTicks = 280) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            key(west, code, true);
+            for (int i = 0; i < maxTicks && !done() && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, msg + QStringLiteral(" (unexpected reset)"));
+            key(west, code, false);
+            require(done() || world.completed(),
+                    msg + QStringLiteral(" owner=%1 x=%2 feet=%3 crateOwner=%4 cx=%5 cfeet=%6")
+                        .arg(sheetIndex(world.player().owner)).arg(localLeft()).arg(localFeet())
+                        .arg(sheetIndex(world.crate(0).owner)).arg(crateLocalLeft()).arg(crateLocalFeet()));
+        };
+        const auto jumpRun = [&](int dir, int moveTicks, int settleTicks = 0) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            if (dir != 0)
+                key(west, code, true);
+            key(west, Qt::Key_Space, true);
+            const auto first = game.fixedStep();
+            key(west, Qt::Key_Space, false);
+            require(first.jumped && first.reset == ResetReason::None, "Expected clean grounded jump");
+            for (int i = 0; i < moveTicks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset during jump");
+            if (dir != 0)
+                key(west, code, false);
+            for (int i = 0; i < settleTicks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset settling after jump");
+        };
+        const auto resetLevel = [&] {
+            tap(west, Qt::Key_R);
+            game.fixedStep();
+            require(!world.verso().flipped
+                        && world.level().paper(Sheet::East).seamEdges == Qt::RightEdge
+                        && world.player().owner == Sheet::West && closeTo(localLeft(), 36.0)
+                        && world.crate(0).owner == Sheet::West && closeTo(crateLocalLeft(), 126.0)
+                        && !world.completed(),
+                    "R did not cleanly restore Act 2 initial state and orientation");
+        };
+
+        // 1. Initial 3-window layout, bounds, no Lens, no initial seam, unaligned F rejected.
+        const QRectF work(QPointF(), workSize);
+        for (Sheet s : {Sheet::West, Sheet::East, Sheet::Hub})
+            require(work.contains(world.window(s)), "Initial Act 2 window clipped outside 853x440 work area");
+        require(!world.window(Sheet::West).intersects(world.window(Sheet::East))
+                && !world.window(Sheet::East).intersects(world.window(Sheet::Hub))
+                && !world.window(Sheet::West).intersects(world.window(Sheet::Hub))
+                && world.window(Sheet::Lens).isEmpty() && !game.window(Sheet::Lens).isVisible(),
+                "Initial Act 2 windows overlap or Lens is unexpectedly active");
+        require(world.seams().isEmpty() && !world.verso().flipped && !world.versoLeafAligned()
+                && world.level().paper(Sheet::West).seamEdges == Qt::RightEdge
+                && world.level().paper(Sheet::East).seamEdges == Qt::RightEdge
+                && world.level().paper(Sheet::Hub).seamEdges == Qt::RightEdge,
+                "All three sheets must start with right-facing passable edges and no open seam");
+        require(pressF().versoAction == VersoAction::NotAligned && !world.verso().flipped,
+                "Unaligned F must not flip B");
+        shot("01-start.png");
+
+        // 2. Unflipped dragging cannot open any passable seam between A, B, and C.
+        dragPaper(Sheet::West, QPointF(world.window(Sheet::East).left() - 280.0, world.window(Sheet::East).top()));
+        require(world.seams().isEmpty(), "Unflipped A-to-B contact opened an illegal seam");
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).left() - 272.0 - 8.0, world.window(Sheet::Hub).top()));
+        require(closeTo(world.window(Sheet::East).right(), world.window(Sheet::Hub).left())
+                && world.seams().isEmpty() && world.versoLeafAligned() && world.versoCanFlip(),
+                "B against C's crease edge should snap geometrically without opening a seam");
+        dragPaper(Sheet::Hub, QPointF(300.0, 84.0));
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).right(), 84.0));
+        require(world.seams().isEmpty(), "Unflipped B against C's right doorway opened an illegal seam");
+
+        // 3. In-place F flip preserves world entity positions, opens left seam, and refuses when B is occupied.
+        resetLevel();
+        walkUntil(1, [&] { return localLeft() >= 58.0; }, "Walk inside A before flip failed");
+        const QRectF playerBeforeFlip = world.player().body;
+        const QRectF crateBeforeFlip = world.crate(0).body;
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).left() - 272.0 - 6.0, world.window(Sheet::Hub).top()));
+        const QRectF eastBeforeFlip = world.window(Sheet::East);
+        require(pressF().versoAction == VersoAction::Flipped
+                    && world.verso().flipped
+                    && world.level().paper(Sheet::East).seamEdges == Qt::LeftEdge
+                    && world.window(Sheet::East) == eastBeforeFlip
+                    && world.player().body == playerBeforeFlip
+                    && world.crate(0).body == crateBeforeFlip,
+                "In-place F flip did not mirror B's seam edge or failed to preserve world entities");
+        dragPaper(Sheet::East, QPointF(308.0, 112.0));
+        dragPaper(Sheet::West, QPointF(308.0 - 280.0 - 6.0, 16.0));
+        require(world.seams().size() == 1
+                && world.seams().front().first == Sheet::West
+                && world.seams().front().second == Sheet::East
+                && closeTo(world.window(Sheet::West).right(), world.window(Sheet::East).left()),
+                "Flipped B did not open the expected left-side seam with A");
+        shot("02-flipped-seam.png");
+
+        walkUntil(1, [&] { return world.crate(0).owner == Sheet::East && crateLocalLeft() >= 30.0; },
+                  "Push crate onto flipped B for occupied-flip guard failed");
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).left() - world.window(Sheet::East).width(),
+                                       world.window(Sheet::Hub).top()));
+        require(world.versoLeafAligned() && world.versoLeafOccupied() && !world.versoCanFlip(),
+                "Occupied B should be detected as non-flippable");
+        require(pressF().versoAction == VersoAction::BlockedByBody && world.verso().flipped,
+                "Flip was not rejected while crate occupied B");
+
+        // 4. R reset + Paperclip click flip + Low doorway right-push blocked by step & low ceiling + Recovery without R.
+        resetLevel();
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).left() - 272.0 - 6.0, world.window(Sheet::Hub).top()));
+        require(clickClip(Sheet::Hub).versoAction == VersoAction::Flipped && world.verso().flipped,
+                "Clicking the crease paperclip did not flip B");
+        dragPaper(Sheet::East, QPointF(308.0, 40.0));
+        dragPaper(Sheet::West, QPointF(308.0 - 280.0 - 4.0, 142.0));
+        require(world.seams().size() == 1, "Low doorway seam A->B did not open");
+        key(west, Qt::Key_D, true);
+        for (int i = 0; i < 220; ++i)
+            require(game.fixedStep().reset == ResetReason::None, "Unexpected reset pushing into low corridor");
+        key(west, Qt::Key_D, false);
+        require(world.crate(0).owner == Sheet::East && closeTo(crateLocalRight(), 128.0)
+                    && closeTo(crateLocalFeet(), 290.0),
+                "Low doorway right-push did not stop crate against the step");
+        jumpRun(1, 28, 22);
+        require(world.player().owner == Sheet::East && localRight() <= 96.5 && closeTo(localFeet(), 290.0),
+                "Low corridor ceiling did not stop player from crossing over the crate/step");
+        shot("03-low-blocked.png");
+
+        // Recover from mistaken low-corridor push without pressing R: return to A, dock high, drop behind crate.
+        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 190.0; },
+                  "Could not walk back to A from low corridor");
+        dragPaper(Sheet::East, QPointF(308.0, 112.0));
+        dragPaper(Sheet::West, QPointF(28.0, 16.0));
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 140.0; },
+                  "Could not enter B via high doorway during recovery");
+        settle(28);
+        walkUntil(-1, [&] { return localRight() <= 127.0; }, "Could not step into drop shaft during recovery");
+        settle(36);
+        require(closeTo(localFeet(), 258.0), "Did not land on crate in drop shaft during recovery");
+        walkUntil(1, [&] { return localLeft() >= 134.0; }, "Could not step behind crate into rear alcove");
+        settle(16);
+        require(world.player().owner == Sheet::East && localLeft() >= 128.0 && closeTo(localFeet(), 276.0),
+                "Recovery route did not place player behind crate");
+
+        // 5. Anti-skip in C: solo entry cannot climb C's 108px goal cliff without the crate.
+        resetLevel();
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).left() - 272.0 - 6.0, world.window(Sheet::Hub).top()));
+        require(pressF().versoAction == VersoAction::Flipped, "Flip for C anti-skip failed");
+        dragPaper(Sheet::East, QPointF(308.0, 112.0));
+        dragPaper(Sheet::West, QPointF(28.0, 16.0));
+        walkUntil(1, [&] { return localLeft() >= 74.0; }, "Approach crate in A for solo hop failed");
+        jumpRun(1, 26, 24);
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 48.0; },
+                  "Solo entry into B high ledge failed");
+        dragPaper(Sheet::West, QPointF(6.0, 12.0));
+        dragPaper(Sheet::Hub, QPointF(294.0, 0.0));
+        dragPaper(Sheet::East, QPointF(294.0 + 244.0 + 4.0, 124.0));
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && localLeft() <= 165.0; },
+                  "Solo entry into C failed");
+        settle(32);
+        walkUntil(-1, [&] { return localLeft() <= 112.0; }, "Approach C cliff solo failed");
+        jumpRun(-1, 26, 28);
+        require(!world.completed() && world.player().owner == Sheet::Hub
+                    && closeTo(localFeet(), 240.0) && localLeft() >= 107.5,
+                "Solo player bypassed C's 108px goal cliff without the crate");
+
+        // 6. Full clean solution route: Flip B -> High doorway drop -> Jump over crate -> Push down drop shaft
+        //    -> Dock B low to C right -> Push crate into C -> Climb crate to Crease Corner!
+        resetLevel();
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).left() - 272.0 - 6.0, world.window(Sheet::Hub).top()));
+        require(pressF().versoAction == VersoAction::Flipped && world.verso().flipped,
+                "Solution flip failed");
+        dragPaper(Sheet::East, QPointF(308.0, 112.0));
+        dragPaper(Sheet::West, QPointF(28.0, 16.0));
+        walkUntil(1, [&] { return world.crate(0).owner == Sheet::East && crateLocalLeft() >= 136.5; },
+                  "Solution push crate off B high ledge failed", 320);
+        settle(32);
+        require(world.crate(0).owner == Sheet::East && closeTo(crateLocalFeet(), 156.0)
+                    && crateLocalLeft() >= 135.5 && crateLocalRight() <= 218.5,
+                "Crate did not land cleanly on B upper landing deck");
+
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= crateLocalRight() + 8.0; },
+                  "Player did not cross over crate from high ledge to right side");
+        settle(32);
+        require(world.player().owner == Sheet::East && localLeft() >= crateLocalRight() - 0.1
+                    && (closeTo(localFeet(), 156.0) || closeTo(localFeet(), 144.0)),
+                "Player did not land on the right side of the crate");
+        shot("04-around-crate.png");
+
+        walkUntil(-1, [&] { return crateLocalRight() <= 128.0; },
+                  "Could not push crate left off upper deck into drop shaft");
+        settle(40);
+        require(world.crate(0).owner == Sheet::East && closeTo(crateLocalFeet(), 290.0)
+                    && crateLocalLeft() >= 88.0 && crateLocalRight() <= 128.5,
+                "Crate did not drop cleanly onto B low corridor floor");
+
+        walkUntil(-1, [&] { return localRight() <= 127.0; }, "Could not step off upper deck into drop shaft");
+        settle(36);
+        require(closeTo(localFeet(), 258.0), "Player did not land on top of dropped crate");
+        walkUntil(1, [&] { return localLeft() >= 134.0; }, "Player did not step into rear alcove behind crate");
+        settle(16);
+        require(closeTo(localFeet(), 276.0), "Player did not settle on rear alcove floor");
+        walkUntil(-1, [&] { return crateLocalLeft() <= 48.0; },
+                  "Player could not push crate left from rear alcove into low corridor");
+        require(closeTo(crateLocalFeet(), 290.0) && closeTo(localFeet(), 290.0),
+                "Crate and player did not enter low corridor together");
+
+        dragPaper(Sheet::West, QPointF(8.0, 12.0));
+        dragPaper(Sheet::East, QPointF(548.0, 62.0));
+        dragPaper(Sheet::Hub, QPointF(548.0 - 244.0 - 6.0, 112.0));
+        require(world.seams().size() == 1
+                && world.seams().front().first == Sheet::Hub
+                && world.seams().front().second == Sheet::East
+                && closeTo(world.window(Sheet::Hub).right(), world.window(Sheet::East).left()),
+                "B low doorway did not magnetically snap to C right doorway");
+
+        walkUntil(-1, [&] { return world.crate(0).owner == Sheet::Hub && crateLocalLeft() <= 108.5; },
+                  "Could not push crate through low seam into C", 320);
+        require(world.crate(0).owner == Sheet::Hub && closeTo(crateLocalLeft(), 108.0)
+                    && closeTo(crateLocalFeet(), 240.0),
+                "Crate did not reach C goal cliff base");
+        shot("05-crate-in-goal.png");
+
+        walkUntil(1, [&] { return world.player().owner == Sheet::Hub && localLeft() >= 152.0; },
+                  "Could not position player in C climb shaft");
+        jumpRun(-1, 16, 28);
+        require(world.player().owner == Sheet::Hub && closeTo(localFeet(), 208.0),
+                "Player did not climb onto crate in C");
+        // Land on the terrace before walking into the goal's midair trigger.
+        jumpRun(-1, 18, 26);
+        require(world.player().owner == Sheet::Hub && closeTo(localFeet(), 132.0),
+                "Player did not climb from crate onto C high goal platform");
+        if (!world.completed())
+            walkUntil(-1, [&] { return world.completed(); }, "Player did not collect Crease Pattern Paper Corner");
+        require(world.completed() && world.player().owner == Sheet::Hub,
+                "Crease Pattern Paper Corner not collected");
+        shot("06-finish.png");
+
+        out << "PASS layout clear, unflipped drags blocked, F & paperclip in-place flips preserve world state, "
+               "occupied B rejected, low-corridor step + ceiling blocks right-push and recovers via high route, "
+               "C cliff blocks solo skip, full high-drop + around-crate + low-seam-exit route collects Crease Corner\n"
+            << "VERIFY_VERSO_OK" << Qt::endl;
+        return 0;
+    } catch (const std::exception &ex) {
+        out << "VERIFY_VERSO_FAIL " << ex.what() << Qt::endl;
+        return 1;
+    }
+}
+
+int verifyVersoStairs(const QString &output)
+{
+    const QDir dir(QDir::current().absoluteFilePath(output));
+    if (!QDir().mkpath(dir.absolutePath()))
+        return 1;
+    QFile log(dir.filePath("verify.log"));
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return 1;
+    QTextStream out(&log);
+    const QSize workSize(853, 440);
+    const QSize captureSize(1280, 660);
+    try {
+        const auto level = createVersoStairsLevel();
+        for (const QString &copy : {
+                 level.title,
+                 QStringLiteral("手账收纸 · Verso"),
+                 QStringLiteral("拖空页靠折痕边 · F 翻面"),
+                 QStringLiteral("按 F 或点回形针 · 左右翻面"),
+                 QStringLiteral("页内有物 · 不可翻面"),
+                 QStringLiteral("页内有物 · 清空后再翻面"),
+                 QStringLiteral("先靠折痕边 · 再按 F 翻面"),
+             }) {
+            require(Handwriting::isSupported(copy), "Unsupported Verso Stairs handwriting copy: " + copy);
+        }
+
+        GameController game(loadLevels(QCoreApplication::applicationDirPath()), QRect(QPoint(), workSize));
+        game.startVersoStairs(false);
+        auto &west = game.window(Sheet::West);
+        const auto &world = game.world();
+
+        const auto shot = [&](const QString &name) {
+            require(SketchPainter::desktop(captureSize, world, &game.vfx()).save(dir.filePath(name)),
+                    "Verso Stairs screenshot failed: " + name);
+        };
+        const auto dragPaper = [&](Sheet sheet, QPointF targetTopLeft) {
+            auto &win = game.window(sheet);
+            const QPoint local(48, 48);
+            const QPoint start = win.mapToGlobal(local);
+            const QPoint end = game.screenRect(QRectF(targetTopLeft, QSizeF(1, 1))).topLeft() + local;
+            mouse(win, QEvent::MouseButtonPress, start);
+            mouse(win, QEvent::MouseMove, end);
+            mouse(win, QEvent::MouseButtonRelease, end);
+            return game.fixedStep();
+        };
+        const auto pressF = [&] {
+            tap(west, Qt::Key_F);
+            return game.fixedStep();
+        };
+        const auto clickClip = [&](Sheet sheet) {
+            auto &win = game.window(sheet);
+            const QRectF clip = SketchPainter::versoClipRect(sheet, world.window(sheet), world);
+            require(!clip.isEmpty(), "Expected clickable Verso Stairs paperclip rect");
+            const QPoint local = win.toWidget(clip.center()).toPoint();
+            const QPoint global = win.mapToGlobal(local);
+            mouse(win, QEvent::MouseButtonPress, global);
+            mouse(win, QEvent::MouseButtonRelease, global);
+            return game.fixedStep();
+        };
+        const auto localLeft = [&] {
+            return world.player().body.left() - world.paper(world.player().owner).worldOrigin.x();
+        };
+        const auto localFeet = [&] {
+            return world.player().body.bottom() - world.paper(world.player().owner).worldOrigin.y();
+        };
+        const auto topPortOfB = [&]() -> EdgePort {
+            for (const auto &p : world.level().paper(Sheet::East).ports)
+                if (p.edge == Qt::TopEdge)
+                    return p;
+            require(false, "Missing TopEdge port on B");
+            return {};
+        };
+        const auto settle = [&](int ticks) {
+            for (int i = 0; i < ticks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset while settling");
+        };
+        const auto walkUntil = [&](int dir, const auto &done, const QString &msg, int maxTicks = 280) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            key(west, code, true);
+            for (int i = 0; i < maxTicks && !done() && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, msg + QStringLiteral(" (unexpected reset)"));
+            key(west, code, false);
+            require(done() || world.completed(),
+                    msg + QStringLiteral(" owner=%1 x=%2 feet=%3")
+                        .arg(sheetIndex(world.player().owner)).arg(localLeft()).arg(localFeet()));
+        };
+        const auto jumpRun = [&](int dir, int moveTicks, int settleTicks = 0) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            if (dir != 0)
+                key(west, code, true);
+            key(west, Qt::Key_Space, true);
+            const auto first = game.fixedStep();
+            key(west, Qt::Key_Space, false);
+            require(first.jumped && first.reset == ResetReason::None, "Expected clean grounded jump");
+            for (int i = 0; i < moveTicks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset during jump");
+            if (dir != 0)
+                key(west, code, false);
+            for (int i = 0; i < settleTicks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset settling after jump");
+        };
+        const auto climbFromCLowToCHigh = [&](const QString &tag) {
+            require(world.player().owner == Sheet::Hub && closeTo(localFeet(), 204.0),
+                    tag + QStringLiteral(": expected player on C low"));
+            walkUntil(-1, [&] { return localLeft() <= 118.5; }, tag + QStringLiteral(": approach C4 failed"));
+            jumpRun(-1, 10, 16);
+            require(world.player().owner == Sheet::Hub && closeTo(localFeet(), 190.0),
+                    tag + QStringLiteral(": climb onto C4 failed"));
+            walkUntil(-1, [&] { return localLeft() <= 90.5; }, tag + QStringLiteral(": approach C3 failed"));
+            jumpRun(-1, 12, 24);
+            require(world.player().owner == Sheet::Hub && closeTo(localFeet(), 168.0),
+                    tag + QStringLiteral(": climb onto C3 failed"));
+            jumpRun(1, 16, 20);
+            require(world.player().owner == Sheet::Hub && closeTo(localFeet(), 150.0),
+                    tag + QStringLiteral(": climb onto C2 failed"));
+            // Verify solid C1 beam blocks jumping straight from C mid to C high.
+            jumpRun(0, 16, 20);
+            require(world.player().owner == Sheet::Hub && closeTo(localFeet(), 150.0),
+                    tag + QStringLiteral(": solid beam did not block C mid -> C high jump"));
+            // Cross from C mid into B mid, climb B mid -> B4 -> B3, and cross into C high.
+            walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 58.0; },
+                      tag + QStringLiteral(": enter B mid failed"));
+            require(closeTo(localFeet(), 141.0), tag + QStringLiteral(": expected player on B mid floor"));
+            jumpRun(1, 7, 35);
+            require(world.player().owner == Sheet::East && closeTo(localFeet(), 114.0),
+                    tag + QStringLiteral(": climb onto B4 failed"));
+            walkUntil(-1, [&] { return localLeft() <= 88.5; }, tag + QStringLiteral(": align on B4 edge failed"));
+            jumpRun(-1, 16, 26);
+            require(world.player().owner == Sheet::East && closeTo(localFeet(), 87.0),
+                    tag + QStringLiteral(": climb onto B3 failed"));
+            walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && localLeft() <= 102.0; },
+                      tag + QStringLiteral(": cross from B high into C high failed"));
+            require(closeTo(localFeet(), 96.0), tag + QStringLiteral(": expected player on C high beam"));
+        };
+
+        // 1. Initial 4-window layout, fixed sheets immovable, Lens disabled, unaligned F rejected.
+        const QRectF work(QPointF(), workSize);
+        for (Sheet s : playableSheets)
+            require(work.contains(world.window(s)), "Initial Verso Stairs window clipped outside 853x440");
+        for (qsizetype i = 0; i < playableSheets.size(); ++i)
+            for (qsizetype j = i + 1; j < playableSheets.size(); ++j)
+                require(!world.window(playableSheets[i]).intersects(world.window(playableSheets[j])),
+                        "Initial Verso Stairs windows overlap");
+        require(world.window(Sheet::Lens).isEmpty() && !game.window(Sheet::Lens).isVisible(),
+                "Lens should be hidden in Verso Stairs");
+        require(world.seams().isEmpty() && !world.verso().flipped && !world.versoLeafAligned(),
+                "Verso Stairs should start with no seams and unflipped B");
+        const QRectF origA = world.window(Sheet::West);
+        const QRectF origC = world.window(Sheet::Hub);
+        const QRectF origD = world.window(Sheet::North);
+        dragPaper(Sheet::West, QPointF(40, 40));
+        dragPaper(Sheet::Hub, QPointF(310, 30));
+        dragPaper(Sheet::North, QPointF(680, 40));
+        require(world.window(Sheet::West) == origA && world.window(Sheet::Hub) == origC
+                    && world.window(Sheet::North) == origD,
+                "Fixed sheets A/C/D must not move on user drag");
+        require(pressF().versoAction == VersoAction::NotAligned && !world.verso().flipped,
+                "Unaligned F must not flip B");
+        shot("01-start.png");
+
+        // 2. Flip #1 (Recto -> Verso) at C's left crease; verify side & top port mirroring.
+        dragPaper(Sheet::East, QPointF(184.0, 9.0));
+        require(closeTo(world.window(Sheet::East).right(), world.window(Sheet::Hub).left())
+                    && world.versoCanFlip() && world.seams().isEmpty(),
+                "Empty B should snap to C left crease without opening a seam");
+        require(pressF().versoAction == VersoAction::Flipped && world.verso().flipped
+                    && world.level().paper(Sheet::East).seamEdges == (Qt::LeftEdge | Qt::TopEdge),
+                "Flip #1 did not mirror B to Verso");
+        const auto versoTop = topPortOfB();
+        require(closeTo(versoTop.start, 82.0) && closeTo(versoTop.end, 130.0),
+                "Top port x-interval did not mirror on flip #1");
+
+        // 3. Dock flipped B to A, enter B low, verify occupied-B flip rejected & B drop shaft non-climbable.
+        dragPaper(Sheet::East, QPointF(166.0, 25.0));
+        require(closeTo(world.window(Sheet::East).left(), 160.0)
+                    && closeTo(world.window(Sheet::East).top(), 21.0)
+                    && world.seams().size() == 1,
+                "Flipped B did not snap cleanly to A right port");
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 48.0; },
+                  "Walk from A into B low failed");
+        require(closeTo(localFeet(), 195.0), "Player did not land on B low floor");
+        dragPaper(Sheet::East, QPointF(190.0, 9.0));
+        require(world.versoLeafAligned() && world.versoLeafOccupied() && !world.versoCanFlip()
+                    && pressF().versoAction == VersoAction::BlockedByBody && world.verso().flipped,
+                "Occupied B must not flip at C crease");
+        walkUntil(1, [&] { return localLeft() >= 140.0; }, "Walk into B drop shaft base failed");
+        jumpRun(0, 28, 30);
+        require(world.player().owner == Sheet::East && closeTo(localFeet(), 195.0),
+                "B high->low drop shaft must not be climbable in reverse");
+
+        // 4. Dock flipped B to C right: verify 3 simultaneous seams + low-dragged-up anti-skip fails.
+        dragPaper(Sheet::East, QPointF(526.0, 14.0));
+        require(closeTo(world.window(Sheet::East).left(), 520.0)
+                    && closeTo(world.window(Sheet::East).top(), 9.0)
+                    && world.seams().size() == 3,
+                "B docked to C right must snap to (520, 9) and open all 3 seams simultaneously");
+        shot("02-three-seams.png");
+
+        // Geometric overlap alone must not let C middle enter B high.
+        auto wrongAlignment = world.layout();
+        wrongAlignment[sheetIndex(Sheet::East)].worldOrigin.setY(63.0);
+        require(findSeams(world.level(), wrongAlignment).isEmpty(),
+                "Offset docking bypassed the B middle-to-high staircase");
+        wrongAlignment[sheetIndex(Sheet::East)].worldOrigin = QPointF(550, 21);
+        require(findSeams(world.level(), wrongAlignment).isEmpty(),
+                "A single flip allowed passage to the goal sheet");
+
+        // Drag B all the way to y=0 against C right: B low must NOT connect to C mid or C high.
+        walkUntil(-1, [&] { return world.player().owner == Sheet::East && localLeft() <= 4.0; },
+                  "Position at B low left edge for anti-skip failed");
+        dragPaper(Sheet::East, QPointF(520.0, 0.0));
+        require(closeTo(world.window(Sheet::East).top(), 0.0), "B should clamp cleanly at y=0");
+        for (const auto &s : world.seams()) {
+            require(!(s.start < 150.0 && s.end > 147.0), "B low illegally bridged into C mid at y=0");
+            require(!(s.start < 96.0 && s.end > 93.0), "B mid illegally bridged into C high at y=0");
+        }
+        jumpRun(-1, 20, 26);
+        require((world.player().owner == Sheet::East && closeTo(localFeet(), 195.0))
+                    || (world.player().owner == Sheet::Hub && closeTo(localFeet(), 204.0)),
+                "Dragging B to y=0 bypassed low tier into C mid/high");
+
+        // Re-dock cleanly to (520, 9) and ascend B low -> C low -> C mid -> B mid -> B high -> C high.
+        dragPaper(Sheet::East, QPointF(524.0, 12.0));
+        require(world.seams().size() == 3 && closeTo(world.window(Sheet::East).top(), 9.0),
+                "Re-docking B to C right did not restore 3 seams");
+        if (world.player().owner == Sheet::East)
+            walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && localLeft() <= 119.0; },
+                      "Walk from B low into C low failed");
+        climbFromCLowToCHigh(QStringLiteral("pass1"));
+        shot("03-high-corridor.png");
+
+        // 5. Forgot-to-flip shaft drop recovery without pressing R: drop into flipped B, return to C low, re-climb.
+        dragPaper(Sheet::East, QPointF(302.0, 228.0));
+        require(closeTo(world.window(Sheet::East).left(), 296.0)
+                    && closeTo(world.window(Sheet::East).top(), 222.0)
+                    && world.seams().size() == 1 && world.seams().front().vertical,
+                "Flipped B did not dock under C vertical shaft");
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && localLeft() <= 24.0; },
+                  "Step into C shaft for forgot-to-flip recovery failed");
+        settle(46);
+        require(world.player().owner == Sheet::East && localFeet() <= 115.0,
+                "Player did not drop from C shaft into flipped B");
+        if (localFeet() > 90.0) {
+            jumpRun(1, 14, 42);
+        } else {
+            walkUntil(1, [&] { return localLeft() >= 134.0; }, "Step off divider cap into flipped B drop shaft failed");
+            settle(42);
+        }
+        require(world.player().owner == Sheet::East && closeTo(localFeet(), 195.0),
+                "Player did not drop to B low during forgot-to-flip recovery");
+        walkUntil(-1, [&] { return localLeft() <= 50.0; }, "Walk under divider wall in flipped B failed");
+        dragPaper(Sheet::East, QPointF(524.0, 12.0));
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && localLeft() <= 119.0; },
+                  "Return from flipped B low to C low failed");
+        climbFromCLowToCHigh(QStringLiteral("recovery"));
+
+        // 6. Flip #2 (Verso -> Recto via paperclip click) while player waits in C high, then dock under C and drop.
+        dragPaper(Sheet::East, QPointF(186.0, 9.0));
+        require(world.versoCanFlip() && clickClip(Sheet::Hub).versoAction == VersoAction::Flipped
+                    && !world.verso().flipped
+                    && world.level().paper(Sheet::East).seamEdges == (Qt::RightEdge | Qt::TopEdge),
+                "Paperclip flip #2 did not restore B to Recto");
+        const auto rectoTop = topPortOfB();
+        require(closeTo(rectoTop.start, 50.0) && closeTo(rectoTop.end, 98.0),
+                "Top port x-interval did not mirror back on flip #2");
+        dragPaper(Sheet::East, QPointF(334.0, 228.0));
+        require(closeTo(world.window(Sheet::East).left(), 328.0)
+                    && closeTo(world.window(Sheet::East).top(), 222.0)
+                    && world.seams().size() == 1 && world.seams().front().vertical,
+                "Recto B did not snap under C vertical shaft");
+        shot("04-shaft-dock.png");
+
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && localLeft() <= 24.0; },
+                  "Walk into C vertical shaft failed");
+        settle(46);
+        require(world.player().owner == Sheet::East && localFeet() <= 115.0,
+                "Player did not drop through C bottom seam onto Recto B high platform");
+        if (localFeet() > 90.0) {
+            jumpRun(-1, 14, 42);
+        } else {
+            walkUntil(-1, [&] { return localLeft() <= 18.0; }, "Step into Recto B drop shaft failed");
+            settle(42);
+        }
+        require(world.player().owner == Sheet::East && closeTo(localFeet(), 195.0),
+                "Player did not drop from Recto B high to B low");
+        walkUntil(1, [&] { return localLeft() >= 100.0; }, "Walk under divider wall to Recto B right low exit failed");
+
+        // 7. Dock Recto B to D left, climb D's 3 stone steps, and collect Crease Pattern Paper Corner.
+        dragPaper(Sheet::East, QPointF(544.0, 25.0));
+        require(closeTo(world.window(Sheet::East).left(), 550.0)
+                    && closeTo(world.window(Sheet::East).top(), 21.0)
+                    && world.seams().size() == 1
+                    && world.seams().front().first == Sheet::East
+                    && world.seams().front().second == Sheet::North,
+                "Recto B did not snap cleanly to D left port");
+        walkUntil(1, [&] { return world.player().owner == Sheet::North && localLeft() >= 16.0; },
+                  "Walk from Recto B low into D failed");
+        require(closeTo(localFeet(), 196.0), "Player did not land on D1 threshold");
+        jumpRun(1, 7, 35);
+        require(world.player().owner == Sheet::North && closeTo(localFeet(), 170.0),
+                "Climb onto D2 failed");
+        jumpRun(1, 14, 24);
+        if (!world.completed())
+            walkUntil(1, [&] { return world.completed(); }, "Collect Crease Corner on D3 failed");
+        require(world.completed() && world.player().owner == Sheet::North,
+                "Crease Pattern Paper Corner not collected on D");
+        shot("05-finish.png");
+
+        // 8. R reset restores initial orientation, positions, ports, and incomplete state.
+        tap(west, Qt::Key_R);
+        game.fixedStep();
+        const auto resetTop = topPortOfB();
+        require(!world.verso().flipped && !world.completed()
+                    && world.player().owner == Sheet::West && closeTo(localLeft(), 14.0)
+                    && closeTo(localFeet(), 152.0)
+                    && closeTo(world.window(Sheet::East).left(), 168.0)
+                    && closeTo(world.window(Sheet::East).top(), 226.0)
+                    && closeTo(resetTop.start, 50.0) && closeTo(resetTop.end, 98.0),
+                "R reset did not cleanly restore Verso Stairs initial state");
+
+        out << "PASS fixed pages locked, F & paperclip flips mirror side/top ports, occupied B blocked, "
+               "3 simultaneous B/C seams open, y=0 low->mid/high skip blocked, C mid->high beam & B reverse drop blocked, "
+               "forgot-to-flip shaft recovery works, full route collects Crease Corner, R resets cleanly\n"
+            << "VERIFY_VERSO_STAIRS_OK" << Qt::endl;
+        return 0;
+    } catch (const std::exception &ex) {
+        out << "VERIFY_VERSO_STAIRS_FAIL " << ex.what() << Qt::endl;
+        return 1;
+    }
+}
+
+int verifyVersoFinale(const QString &output)
+{
+    const QDir dir(QDir::current().absoluteFilePath(output));
+    if (!QDir().mkpath(dir.absolutePath()))
+        return 1;
+    QFile log(dir.filePath("verify.log"));
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return 1;
+    QTextStream out(&log);
+    const QSize compactWork(880, 470);
+    const QSize captureSize(1280, 720);
+    try {
+        const auto level = createVersoFinaleLevel();
+        for (const QString &copy : {
+                 level.title,
+                 QStringLiteral("手账收纸 · Verso"),
+                 QStringLiteral("按 E 切换 G1/G2"),
+                 QStringLiteral("拖空页靠折痕边 · F 翻面"),
+                 QStringLiteral("按 F 或点回形针 · 左右翻面"),
+                 QStringLiteral("页内有物 · 不可翻面"),
+                 QStringLiteral("页内有物 · 清空后再翻面"),
+                 QStringLiteral("先靠折痕边 · 再按 F 翻面"),
+                 QStringLiteral("G1"),
+                 QStringLiteral("G2"),
+                 QStringLiteral("P1"),
+                 QStringLiteral("E")
+             }) {
+            require(Handwriting::isSupported(copy), "Unsupported Verso Finale handwriting copy: " + copy);
+        }
+
+        // Verify compact (853x440 & 880x470) and large (1164x655) initial layouts.
+        for (const QSize &sz : {QSize(853, 440), QSize(880, 470), QSize(1164, 655)}) {
+            const auto lay = placeLevel(level, sz);
+            const QRectF bounds(QPointF(), sz);
+            for (Sheet s : playableSheets)
+                require(bounds.contains(lay[sheetIndex(s)].worldRect()),
+                        QStringLiteral("Initial layout clipped on %1x%2").arg(sz.width()).arg(sz.height()));
+            const QRectF rA = lay[sheetIndex(Sheet::West)].worldRect();
+            const QRectF rB = lay[sheetIndex(Sheet::East)].worldRect();
+            const QRectF rC = lay[sheetIndex(Sheet::Hub)].worldRect();
+            const QRectF rD = lay[sheetIndex(Sheet::North)].worldRect();
+            require(!rD.intersects(rB) && !rB.intersects(rC) && !rA.intersects(rB) && !rA.intersects(rC),
+                    "Initial layout overlaps non-AD pairs");
+            if (rA.intersects(rD)) {
+                const QRectF inter = rA.intersected(rD);
+                require(inter.top() - rA.top() >= 188.0 && inter.bottom() - rD.top() <= 56.0,
+                        "Compact A/D overlap intrudes outside A solid base or D empty sky");
+            }
+            if (sz.width() >= 1136)
+                require(!rA.intersects(rD), "Large desktop layout should separate all 4 windows without overlap");
+            require(findSeams(level, lay).isEmpty(), "Initial layout opened an unintended seam");
+        }
+
+        GameController game(loadLevels(QCoreApplication::applicationDirPath()), QRect(QPoint(), compactWork));
+        game.startVersoFinale(false);
+        auto &west = game.window(Sheet::West);
+        const auto &world = game.world();
+
+        const auto shot = [&](const QString &name) {
+            require(SketchPainter::desktop(captureSize, world, &game.vfx()).save(dir.filePath(name)),
+                    "Verso Finale screenshot failed: " + name);
+        };
+        const auto dragPaper = [&](Sheet sheet, QPointF targetTopLeft) {
+            auto &win = game.window(sheet);
+            const QPoint local(48, 48);
+            const QPoint start = win.mapToGlobal(local);
+            const QPoint end = game.screenRect(QRectF(targetTopLeft, QSizeF(1, 1))).topLeft() + local;
+            mouse(win, QEvent::MouseButtonPress, start);
+            mouse(win, QEvent::MouseMove, end);
+            mouse(win, QEvent::MouseButtonRelease, end);
+            return game.fixedStep();
+        };
+        const auto pressKey = [&](int code) {
+            tap(west, code);
+            return game.fixedStep();
+        };
+        const auto clickClip = [&](Sheet sheet) {
+            auto &win = game.window(sheet);
+            const QRectF clip = SketchPainter::versoClipRect(sheet, world.window(sheet), world);
+            require(!clip.isEmpty(), "Expected clickable Verso Finale paperclip rect");
+            const QPoint local = win.toWidget(clip.center()).toPoint();
+            const QPoint global = win.mapToGlobal(local);
+            mouse(win, QEvent::MouseButtonPress, global);
+            mouse(win, QEvent::MouseButtonRelease, global);
+            return game.fixedStep();
+        };
+        const auto pLeft = [&] { return world.player().body.left() - world.paper(world.player().owner).worldOrigin.x(); };
+        const auto pFeet = [&] { return world.player().body.bottom() - world.paper(world.player().owner).worldOrigin.y(); };
+        const auto cLeft = [&] { return world.crate(0).body.left() - world.paper(world.crate(0).owner).worldOrigin.x(); };
+        const auto cFeet = [&] { return world.crate(0).body.bottom() - world.paper(world.crate(0).owner).worldOrigin.y(); };
+        const auto settle = [&](int ticks) {
+            for (int i = 0; i < ticks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset while settling");
+        };
+        const auto walkUntil = [&](int dir, const auto &done, const QString &msg, int maxTicks = 320) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            key(west, code, true);
+            for (int i = 0; i < maxTicks && !done() && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, msg + QStringLiteral(" (unexpected reset)"));
+            key(west, code, false);
+            require(done() || world.completed(),
+                    msg + QStringLiteral(" p=(%1,%2 [%3]) c=(%4,%5 [%6])")
+                        .arg(pLeft()).arg(pFeet()).arg(sheetIndex(world.player().owner))
+                        .arg(cLeft()).arg(cFeet()).arg(sheetIndex(world.crate(0).owner)));
+        };
+        const auto jumpRun = [&](int dir, int moveTicks, int settleTicks = 0) {
+            const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
+            if (dir != 0)
+                key(west, code, true);
+            key(west, Qt::Key_Space, true);
+            const auto first = game.fixedStep();
+            key(west, Qt::Key_Space, false);
+            require(first.jumped && first.reset == ResetReason::None, "Expected clean grounded jump");
+            for (int i = 0; i < moveTicks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset during jump");
+            if (dir != 0)
+                key(west, code, false);
+            for (int i = 0; i < settleTicks && !world.completed(); ++i)
+                require(game.fixedStep().reset == ResetReason::None, "Unexpected reset settling after jump");
+        };
+
+        // 1. Check sizes, initial state, and free 2D dragging of all 4 windows.
+        require(world.window(Sheet::West).size() == QSizeF(260, 230)
+                    && world.window(Sheet::East).size() == QSizeF(276, 268)
+                    && world.window(Sheet::Hub).size() == QSizeF(284, 276)
+                    && world.window(Sheet::North).size() == QSizeF(260, 230)
+                    && world.window(Sheet::Lens).isEmpty(),
+                "Verso Finale window dimensions or Lens visibility wrong");
+        require(world.seams().isEmpty() && !world.verso().flipped && !world.versoLeafAligned()
+                    && !world.linkage().toggled && !world.pressed("G1") && !world.pressed("G2"),
+                "Verso Finale initial state wrong");
+        shot("01-start.png");
+
+        for (Sheet s : playableSheets) {
+            const QPointF before = world.window(s).topLeft();
+            const QPointF shifted = before + QPointF(s == Sheet::Hub ? -12.0 : 12.0, s == Sheet::North ? -14.0 : 14.0);
+            dragPaper(s, shifted);
+            require((world.window(s).topLeft() - before).manhattanLength() >= 10.0,
+                    QStringLiteral("Sheet %1 failed free 2D drag").arg(sheetIndex(s)));
+            dragPaper(s, before);
+        }
+
+        // 2. Anti-bypass #1: A direct to D, unflipped B direct to D, and C direct to D must open ZERO seams.
+        {
+            auto testLay = world.layout();
+            const auto goalHasSeam = [&] {
+                for (const auto &seam : findSeams(world.level(), testLay)) {
+                    if (seam.involves(Sheet::North))
+                        return true;
+                }
+                return false;
+            };
+            testLay[sheetIndex(Sheet::North)].worldOrigin = testLay[sheetIndex(Sheet::West)].worldOrigin + QPointF(260.0, -2.0);
+            require(!goalHasSeam(), "Bypass: A docked directly to D");
+            testLay[sheetIndex(Sheet::North)].worldOrigin = testLay[sheetIndex(Sheet::East)].worldOrigin + QPointF(276.0, 52.0);
+            require(!goalHasSeam(), "Bypass: unflipped B docked directly to D");
+            testLay[sheetIndex(Sheet::North)].worldOrigin = testLay[sheetIndex(Sheet::Hub)].worldOrigin + QPointF(284.0, 56.0);
+            require(!goalHasSeam(), "Bypass: C docked directly to D");
+        }
+        // Also test live mouse drag of D directly against A right edge: player/crate cannot enter D.
+        dragPaper(Sheet::East, QPointF(600.0, 190.0));
+        dragPaper(Sheet::North, world.window(Sheet::West).topLeft() + QPointF(260.0, -2.0));
+        require(world.seams().isEmpty(), "Live drag A->D opened a seam");
+        dragPaper(Sheet::North, QPointF(24.0, 232.0));
+
+        // 3. Dock A — B(recto) — C simultaneously in 880x470 (width 820px); verify Arch + 3-tier seams.
+        dragPaper(Sheet::Hub, QPointF(580.0, 96.0));
+        dragPaper(Sheet::East, QPointF(300.0, 102.0));
+        require(closeTo(world.window(Sheet::East).right(), world.window(Sheet::Hub).left())
+                    && closeTo(world.window(Sheet::East).top(), 100.0)
+                    && world.seams().size() == 3,
+                "B(recto) did not snap 3-tier seams cleanly to C left");
+        // Verify vertical offset between B and C never cross-connects tiers.
+        {
+            auto shifted = world.layout();
+            shifted[sheetIndex(Sheet::East)].worldOrigin.ry() -= 80.0;
+            require(findSeams(world.level(), shifted).isEmpty(), "Bypass: shifted B low bridged C mid");
+            shifted[sheetIndex(Sheet::East)].worldOrigin.ry() += 160.0;
+            require(findSeams(world.level(), shifted).isEmpty(), "Bypass: shifted B high bridged C mid");
+        }
+        dragPaper(Sheet::West, QPointF(40.0, 68.0));
+        require(closeTo(world.window(Sheet::West).right(), world.window(Sheet::East).left())
+                    && closeTo(world.window(Sheet::West).top(), 68.0)
+                    && world.seams().size() == 4,
+                "A did not snap Arch mid seam to B(recto) while B-C stayed docked");
+        shot("02-a-b-c.png");
+
+        // 4. Push crate from A into B(recto) shaft, verify drop to B low + recovery climb back to A + occupied-B flip block.
+        walkUntil(1, [&] { return world.crate(0).owner == Sheet::East && cLeft() >= 48.0; },
+                  "Push crate from A into B(recto) left-mid shaft failed");
+        settle(30);
+        require(world.crate(0).owner == Sheet::East && closeTo(cFeet(), 242.0) && cLeft() >= 44.0,
+                "Crate did not drop cleanly onto B(recto) low floor");
+        // Verify occupied B cannot flip even if dragged against C's right crease.
+        {
+            const QPointF savedB = world.window(Sheet::East).topLeft();
+            const QPointF savedC = world.window(Sheet::Hub).topLeft();
+            dragPaper(Sheet::Hub, QPointF(300.0, 96.0));
+            dragPaper(Sheet::East, QPointF(586.0, 100.0));
+            require(world.versoLeafAligned() && world.versoLeafOccupied() && !world.versoCanFlip()
+                        && pressKey(Qt::Key_F).versoAction == VersoAction::BlockedByBody && !world.verso().flipped,
+                    "Occupied B must not flip at C right crease");
+            dragPaper(Sheet::Hub, savedC);
+            dragPaper(Sheet::East, savedB);
+        }
+        // Drop player into B low behind crate, then push crate into C left-low onto P1.
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && pLeft() >= 49.0; },
+                  "Walk player off B shaft lip failed");
+        settle(28);
+        // Player may land on crate or floor; step left off crate onto B low floor behind crate.
+        if (pFeet() < 240.0) {
+            walkUntil(-1, [&] { return pFeet() > 241.0; }, "Step left off crate onto B low floor failed");
+            settle(8);
+        }
+        require(closeTo(pFeet(), 242.0) && pLeft() + playerSize <= cLeft() + 1.0,
+                "Player should have clean standing room behind crate in B low");
+        // Push crate across B low into C left-low onto P1 (stopped cleanly by closed G2!).
+        walkUntil(1, [&] { return world.crate(0).owner == Sheet::Hub && world.pressed("P1"); },
+                  "Push crate through B low onto C P1 failed", 520);
+        // Keep pushing right to prove closed G2 stably stops crate on P1 AND blocks sneaking through C low!
+        for (int i = 0; i < 45; ++i)
+            require(game.fixedStep().reset == ResetReason::None, "Reset pushing against G2");
+        walkUntil(1, [&] { return cLeft() >= 101.5; }, "Crate did not seat firmly against closed G2");
+        require(world.pressed("P1") && world.pressed("G1") && !world.pressed("G2")
+                    && closeTo(cLeft(), 102.0) && world.player().owner == Sheet::Hub && pLeft() + playerSize <= 103.0,
+                "Anti-bypass #2 failed: closed G2 did not seat crate on P1 or block C low passage");
+
+        // Also test B recovery step: walk left into B low, hop to recovery step y=198, hop back to B left-mid y=156 & A.
+        walkUntil(-1, [&] { return world.player().owner == Sheet::East && pLeft() <= 42.0; },
+                  "Walk back to B low for recovery step check failed");
+        jumpRun(1, 14, 24);
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 198.0),
+                "B low->mid recovery step (y=198) unreachable");
+        jumpRun(-1, 16, 26);
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 156.0),
+                "B recovery step -> left-mid shelf (y=156) unreachable");
+        walkUntil(-1, [&] { return world.player().owner == Sheet::West; }, "Return from B left-mid to A failed");
+        // Drop back down into B low and return to C left-low.
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && pLeft() >= 52.0; }, "Re-enter B shaft failed");
+        settle(30);
+        walkUntil(1, [&] { return world.player().owner == Sheet::Hub && pLeft() >= 16.0; }, "Return to C left-low failed");
+
+        // 5. Climb C left-low -> C left-mid, test Anti-bypass #2 (solid beam blocks C mid -> C high).
+        jumpRun(1, 14, 24);
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 202.0), "Climb onto C left step (y=202) failed");
+        jumpRun(-1, 16, 26);
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 160.0), "Climb onto C left-mid (y=160) failed");
+        jumpRun(0, 18, 22);
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 160.0),
+                "Anti-bypass #2 failed: solid C high beam did not block C mid -> C high jump");
+
+        // 6. Cross C left-mid -> B(recto) mid -> B step -> B high -> C left-high!
+        walkUntil(-1, [&] { return world.player().owner == Sheet::East && pLeft() <= 208.0; },
+                  "Cross from C left-mid into B(recto) right-mid failed");
+        require(closeTo(pFeet(), 156.0), "Expected player on B(recto) mid floor");
+        jumpRun(-1, 14, 24);
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 116.0), "Climb onto B(recto) step (y=116) failed");
+        walkUntil(1, [&] { return pLeft() >= 160.0; }, "Align at B(recto) step edge failed");
+        jumpRun(1, 18, 24);
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 76.0), "Climb onto B(recto) high (y=76) failed");
+        walkUntil(1, [&] { return world.player().owner == Sheet::Hub && pLeft() >= 48.0; },
+                  "Cross from B(recto) high into C left-high failed");
+        require(closeTo(pFeet(), 80.0), "Expected player on C left-high beam");
+
+        // Proximity guard: pressing E far from lever L (left of G1) must NOT toggle linkage!
+        require(!world.linkagePlayerNear() && !pressKey(Qt::Key_E).linkageToggled && !world.linkage().toggled,
+                "E toggled linkage while player was far from lever L");
+
+        // Cross open G1 into C right-high, approach lever L, test E toggle + reversibility + G1 closure!
+        walkUntil(1, [&] { return world.linkagePlayerNear(); }, "Walk through open G1 to lever L failed");
+        require(pressKey(Qt::Key_E).linkageToggled && world.linkage().toggled
+                    && !world.pressed("G1") && world.pressed("G2"),
+                "E at lever L did not close G1 and open G2");
+        // Verify closed G1 now blocks walking back left to C left-high.
+        walkUntil(-1, [&] { return pLeft() <= 151.0; }, "Approach closed G1 from right failed");
+        require(pLeft() >= 149.5, "Closed G1 allowed player to walk back left");
+        // Verify E is reversible (restores G1 open & G2 closed), then toggle back on!
+        walkUntil(1, [&] { return world.linkagePlayerNear(); }, "Return to lever L for reverse check failed");
+        require(pressKey(Qt::Key_E).linkageToggled && !world.linkage().toggled
+                    && world.pressed("G1") && !world.pressed("G2"),
+                "Reversing lever L did not reopen G1 and reclose G2");
+        require(pressKey(Qt::Key_E).linkageToggled && world.linkage().toggled
+                    && !world.pressed("G1") && world.pressed("G2"),
+                "Re-toggling lever L did not close G1 and open G2");
+        shot("03-high-linkage.png");
+
+        // 7. Player & crate are both in C, B is empty: move C left, dock empty B to C right crease, click paperclip to flip!
+        dragPaper(Sheet::West, QPointF(10.0, 12.0));
+        dragPaper(Sheet::Hub, QPointF(296.0, 96.0));
+        dragPaper(Sheet::East, QPointF(584.0, 100.0));
+        require(world.versoCanFlip() && !world.verso().flipped && world.seams().isEmpty(),
+                "Empty B(recto) should snap to C right crease ready to flip without opening seams");
+        require(clickClip(Sheet::Hub).versoAction == VersoAction::Flipped && world.verso().flipped
+                    && world.seams().size() == 3,
+                "Paperclip click did not flip B to Verso and open 3 C-right seams");
+        shot("04-verso-flipped.png");
+
+        // 8. Descend C right-high -> B(verso) high -> B(verso) mid -> C right-mid -> C right-low, AND test climbing back up!
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && pLeft() >= 57.0; },
+                  "Walk from C right-high onto B(verso) high drop failed");
+        settle(32);
+        if (pFeet() < 150.0) {
+            walkUntil(-1, [&] { return pLeft() <= 60.0; }, "Step off B(verso) step to B(verso) mid failed");
+            settle(24);
+        }
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 156.0),
+                "Did not land on B(verso) mid floor after dropping from B(verso) high");
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && pLeft() <= 216.0; },
+                  "Cross from B(verso) mid into C right-mid failed");
+        settle(28);
+        if (pFeet() < 240.0) {
+            walkUntil(-1, [&] { return pLeft() <= 156.0; }, "Step off C right step to C right-low failed");
+            settle(24);
+        }
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 246.0),
+                "Did not drop from C right-mid to C right-low");
+
+        // Test mistake recovery: climb back up C right-low -> step (y=202) -> C right-mid (y=160) -> B(verso) -> C right-high!
+        walkUntil(1, [&] { return pLeft() >= 240.0; }, "Position right of C right step failed");
+        jumpRun(-1, 14, 24);
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 202.0), "Climb onto C right step (y=202) failed");
+        jumpRun(1, 16, 26);
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 160.0), "Climb onto C right-mid (y=160) failed");
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && pLeft() >= 40.0; }, "Re-enter B(verso) mid failed");
+        jumpRun(1, 14, 24);
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 116.0), "Re-climb B(verso) step failed");
+        walkUntil(-1, [&] { return pLeft() <= 88.0; }, "Align at B(verso) step edge failed");
+        jumpRun(-1, 18, 24);
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 76.0), "Re-climb B(verso) high failed");
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && pLeft() <= 230.0; }, "Return to C right-high failed");
+        // Descend back down to C right-low.
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && pLeft() >= 57.0; }, "Descend B(verso) again failed");
+        settle(32);
+        if (pFeet() < 150.0) {
+            walkUntil(-1, [&] { return pLeft() <= 60.0; }, "Step off B(verso) step again failed");
+            settle(24);
+        }
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && pLeft() <= 216.0; }, "Re-enter C right-mid failed");
+        settle(28);
+        if (pFeet() < 240.0) {
+            walkUntil(-1, [&] { return pLeft() <= 156.0; }, "Step off C right step again failed");
+            settle(24);
+        }
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 246.0), "Expected player back on C right-low");
+
+        // 9. Pass through open G2, get behind crate (left side), recover crate through G2 -> C right-low -> B(verso) low -> D!
+        walkUntil(-1, [&] { return pLeft() <= 152.0; }, "Walk left through open G2 toward crate failed");
+        jumpRun(-1, 18, 24);
+        require(world.player().owner == Sheet::Hub && pFeet() <= 215.0, "Jump onto crate/step to cross behind crate failed");
+        if (pFeet() > 200.5) {
+            // Land under the mid ledge, rather than jumping all the way back onto it.
+            jumpRun(-1, 10, 38);
+        }
+        walkUntil(-1, [&] { return pLeft() <= 38.0; }, "Walk left off step to behind crate failed");
+        settle(24);
+        require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 246.0) && pLeft() + playerSize <= cLeft() + 1.0,
+                QStringLiteral("Player did not reach left side of crate in C left-low (x=%1 feet=%2 crate=%3)")
+                    .arg(pLeft()).arg(pFeet()).arg(cLeft()));
+
+        // Arrange C — B(verso) — D side-by-side cleanly inside 880x470 (total width 820px)!
+        dragPaper(Sheet::Hub, QPointF(24.0, 96.0));
+        dragPaper(Sheet::East, QPointF(308.0, 100.0));
+        dragPaper(Sheet::North, QPointF(584.0, 152.0));
+        require(closeTo(world.window(Sheet::Hub).right(), world.window(Sheet::East).left())
+                    && closeTo(world.window(Sheet::East).right(), world.window(Sheet::North).left())
+                    && world.seams().size() == 4,
+                "C — B(verso) — D did not open 3 C/B seams + 1 Dovetail B/D seam simultaneously");
+
+        // Push crate all the way from C left-low -> open G2 -> C right-low -> B(verso) low -> D low onto P2!
+        walkUntil(1, [&] { return world.crate(0).owner == Sheet::North && world.pressed("D") && cLeft() >= 103.5; },
+                  "Push crate through G2 -> B(verso) low -> D P2 failed", 780);
+        require(world.pressed("D") && closeTo(cLeft(), 104.0) && closeTo(cFeet(), 190.0),
+                "Crate did not seat stably against D pedestal on P2");
+        // Climb onto crate/pedestal and walk through open D gate to collect Crease Pattern Paper Corner!
+        walkUntil(1, [&] { return world.player().owner == Sheet::North && pLeft() >= 60.0; }, "Approach crate in D failed");
+        jumpRun(1, 16, 20);
+        if (pFeet() > 130.0)
+            jumpRun(1, 16, 22);
+        require(world.player().owner == Sheet::North && closeTo(pFeet(), 128.0),
+                "Player did not climb onto D goal pedestal");
+        walkUntil(1, [&] { return world.completed(); }, "Walk through open D gate to Crease Corner failed");
+        require(world.completed() && world.player().owner == Sheet::North,
+                "Crease Pattern Paper Corner not collected on D");
+        shot("05-finish.png");
+
+        // 10. R reset restores all 4 windows, crate, flip state, linkage, and gates cleanly.
+        const QRectF initA = placeLevel(level, compactWork)[sheetIndex(Sheet::West)].worldRect();
+        const QRectF initB = placeLevel(level, compactWork)[sheetIndex(Sheet::East)].worldRect();
+        const QRectF initC = placeLevel(level, compactWork)[sheetIndex(Sheet::Hub)].worldRect();
+        const QRectF initD = placeLevel(level, compactWork)[sheetIndex(Sheet::North)].worldRect();
+        pressKey(Qt::Key_R);
+        require(!world.completed() && !world.verso().flipped && !world.linkage().toggled
+                    && !world.pressed("P1") && !world.pressed("G1") && !world.pressed("G2") && !world.pressed("D")
+                    && world.player().owner == Sheet::West && closeTo(pLeft(), 42.0) && closeTo(pFeet(), 188.0)
+                    && world.crate(0).owner == Sheet::West && closeTo(cLeft(), 132.0) && closeTo(cFeet(), 188.0)
+                    && world.window(Sheet::West) == initA && world.window(Sheet::East) == initB
+                    && world.window(Sheet::Hub) == initC && world.window(Sheet::North) == initD,
+                "R reset did not restore all windows, crate, flip state, and linkage cleanly");
+
+        out << "PASS compact+large layouts, 4 free 2D drags, A->D & unflipped B->D & C->D blocked, "
+               "A-B-C 3-tier + Arch docking, B drop shaft & recovery step, G2 stops crate on P1 & blocks C low sneak, "
+               "C high beam blocks C mid->high skip, 3-tier climb to C high, E proximity + reversible G1/G2 linkage, "
+               "occupied B flip blocked, paperclip flip opens C-right 3-tier seams, bidirectional C-right recovery, "
+               "crate recovery through open G2 -> B(verso) low -> D Dovetail -> P2/G3 -> Crease Corner, R full reset\n"
+            << "VERIFY_VERSO_FINALE_OK" << Qt::endl;
+        return 0;
+    } catch (const std::exception &ex) {
+        out << "VERIFY_VERSO_FINALE_FAIL " << ex.what() << Qt::endl;
+        return 1;
+    }
+}
+
+int verifyInk(const QString &output)
+{
+    const QDir dir(QDir::current().absoluteFilePath(output));
+    if (!QDir().mkpath(dir.absolutePath()))
+        return 1;
+    QFile log(dir.filePath("verify.log"));
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Text))
+        return 1;
+    QTextStream out(&log);
+    try {
+        const auto levels = loadLevels(QCoreApplication::applicationDirPath());
+        const auto tutorialLevel = createInkPrototypeLevel();
+        const auto actOneLevel = createBorrowStepLevel();
+        for (const QString &copy : {
+                 tutorialLevel.title,
+                 actOneLevel.title,
+                 QStringLiteral("教程  初印"),
+                 QStringLiteral("01  纸隙浮桥"),
+                 QStringLiteral("描图窗"),
+                 QStringLiteral("1  拖描图窗盖住实线样板 · 松手取印"),
+                 QStringLiteral("1  已盖住样板 · 松手取印"),
+                 QStringLiteral("2  把印迹拖到虚线缺口 · 松手成形"),
+                 QStringLiteral("2  未对准虚线缺口 · 再拖松手"),
+                 QStringLiteral("2  已对准缺口 · 松手成形"),
+                 QStringLiteral("2  缺口被挡 · 走开再放"),
+                 QStringLiteral("3  跳上实体印板 · 前往终点"),
+                 QStringLiteral("3  印板已成形 · 前往终点"),
+                 QStringLiteral("教程完成"),
+                 QStringLiteral("可改印时会替换原印板"),
+                 QStringLiteral("Enter 进入第一幕 · R 重置 · Esc 退出"),
+             }) {
+            require(Handwriting::isSupported(copy), "Unsupported handwriting copy: " + copy);
+        }
+
+        // Verify normal 8-act play ignores Enter when not in completed tutorial.
+        {
+            GameController normal(levels, QRect(QPoint(), workSize));
+            normal.start(false);
+            auto &normalWest = normal.window(Sheet::West);
+            key(normalWest, Qt::Key_Return, true);
+            key(normalWest, Qt::Key_Return, false);
+            normal.fixedStep();
+            require(!normal.isInkPrototype() && normal.world().level().number == 1 && !normal.world().completed(),
+                    "Enter must not skip during normal 8-act gameplay");
+        }
+
+        GameController game(levels, QRect(QPoint(), workSize));
+        game.startInkPrototype(false);
+        const auto &world = game.world();
+        auto &lens = game.window(Sheet::Lens);
+        auto &west = game.window(Sheet::West);
+        require(game.isInkTutorial() && world.level().number == 99
+                    && world.level().title == QStringLiteral("初印 · Trace")
+                    && world.level().goalStyle == GoalStyle::Flag,
+                "Tutorial did not start with expected title and non-BridgeCorner goal");
+        const auto pressEnter = [&] {
+            key(west, Qt::Key_Return, true);
+            key(west, Qt::Key_Return, false);
+            game.fixedStep();
+        };
+        const auto shot = [&](const QString &name) {
+            require(SketchPainter::desktop(captureSize, world, &game.vfx()).save(dir.filePath(name)),
+                    "Could not save prototype screenshot");
+        };
+        const auto moveLens = [&](QPointF topLeft) {
+            const QPoint local(30, 45);
+            const QPoint grab = lens.mapToGlobal(local);
+            const QPoint end = game.screenRect(QRectF(topLeft, QSizeF(1, 1))).topLeft() + local;
+            mouse(lens, QEvent::MouseButtonPress, grab);
+            mouse(lens, QEvent::MouseMove, end);
+            mouse(lens, QEvent::MouseButtonRelease, end);
+            return game.fixedStep();
+        };
+        const auto lensSize = world.window(Sheet::Lens).size();
+        const auto grabAt = world.inkTemplateWorldRect().center() - QPointF(lensSize.width(), lensSize.height()) / 2;
+        shot("01-start.png");
+        pressEnter();
+        require(game.isInkTutorial() && world.level().number == 99 && !world.completed(),
+                "Enter must not skip tutorial before capture");
+        require(moveLens(grabAt).inkAction == InkAction::Captured && world.ink().hasCarry,
+                "Mouse release over the sample did not pick up ink");
+        shot("02-captured.png");
+        pressEnter();
+        require(game.isInkTutorial() && world.level().number == 99 && world.ink().hasCarry && !world.completed(),
+                "Enter must not skip tutorial after capture");
+        require(moveLens(grabAt + QPointF(105, 18)).inkAction == InkAction::Misaligned
+                    && !world.ink().stamped && world.ink().hasCarry,
+                "An off-target release must preserve the copy without building a platform");
+        const auto aligned = world.window(Sheet::Lens).topLeft()
+            + world.inkTargetWorldRect().topLeft() - world.inkCarryWorldRect().topLeft();
+        require(moveLens(aligned).inkAction == InkAction::Stamped && world.ink().stamped,
+                "Aligned mouse release did not build a platform");
+        moveLens(grabAt);
+        require(world.ink().stamped, "Moving the tracing window removed the platform");
+        shot("03-printed.png");
+        pressEnter();
+        require(game.isInkTutorial() && world.level().number == 99 && world.ink().stamped && !world.completed(),
+                "Enter must not skip tutorial before reaching flag");
+
+        const auto original = game.requestedPaper(Sheet::West);
+        auto moved = original;
+        moved.worldOrigin += QPointF(24, 0);
+        const auto targetBefore = world.inkTargetWorldRect();
+        game.requestPaper(Sheet::West, moved, true);
+        game.fixedStep();
+        require(world.inkTargetWorldRect() == targetBefore.translated(24, 0),
+                "The printed step did not move with its paper");
+        game.requestPaper(Sheet::West, original, true);
+        game.fixedStep();
+        auto cropped = original;
+        cropped.cropRect.setRight(335);
+        game.requestPaper(Sheet::West, cropped, false);
+        game.fixedStep();
+        require(!world.window(Sheet::West).intersects(world.inkTargetWorldRect()) && world.ink().stamped,
+                "Cropping did not hide the printed step");
+        game.requestPaper(Sheet::West, original, false);
+        game.fixedStep();
+        require(world.window(Sheet::West).contains(world.inkTargetWorldRect()), "Restoring paper did not expose the step");
+        out << "PASS real mouse pickup, wrong release, stamp, move and crop\n";
+
+        const auto left = [&] { return world.player().body.left() - world.paper(Sheet::West).worldOrigin.x(); };
+        const auto bottom = [&] { return world.player().body.bottom() - world.paper(Sheet::West).worldOrigin.y(); };
+        const auto walk = [&](qreal destination, int maxTicks) {
+            key(west, Qt::Key_D, true);
+            for (int i = 0; i < maxTicks && left() < destination && !world.completed(); ++i)
+                game.fixedStep();
+            key(west, Qt::Key_D, false);
+        };
+        const auto jump = [&] {
+            key(west, Qt::Key_Space, true);
+            const auto first = game.fixedStep();
+            key(west, Qt::Key_Space, false);
+            require(first.jumped, "Expected a grounded jump");
+        };
+        const auto finishTutorialRoute = [&] {
+            walk(306, 100);
+            jump();
+            for (int i = 0; i < 11; ++i)
+                game.fixedStep();
+            walk(370, 22);
+            for (int i = 0; i < 45; ++i)
+                game.fixedStep();
+            require(world.player().onGround && qAbs(bottom() - 262) < 0.1,
+                    QString("Player did not land on the printed step: x=%1 feet=%2").arg(left()).arg(bottom()));
+            walk(405, 20);
+            jump();
+            walk(542, 80);
+            require(world.completed(), QString("Printed route did not reach flag: x=%1 feet=%2").arg(left()).arg(bottom()));
+        };
+        finishTutorialRoute();
+        shot("04-finished.png");
+        key(west, Qt::Key_R, true);
+        key(west, Qt::Key_R, false);
+        game.fixedStep();
+        require(game.isInkTutorial() && !world.ink().stamped && !world.ink().hasCarry && !world.completed()
+                    && left() < 70, "R did not restore the initial tutorial state");
+
+        // Re-complete tutorial and verify Enter transitions cleanly into a fresh Act 1.
+        require(moveLens(grabAt).inkAction == InkAction::Captured && world.ink().hasCarry,
+                "Re-capture after R reset failed");
+        const auto alignedAgain = world.window(Sheet::Lens).topLeft()
+            + world.inkTargetWorldRect().topLeft() - world.inkCarryWorldRect().topLeft();
+        require(moveLens(alignedAgain).inkAction == InkAction::Stamped && world.ink().stamped,
+                "Re-stamp after R reset failed");
+        finishTutorialRoute();
+        pressEnter();
+        require(!game.isInkTutorial() && game.isInkPrototype()
+                    && world.level().number == 105
+                    && world.level().title == QStringLiteral("纸隙浮桥 · Span")
+                    && world.level().goalStyle == GoalStyle::BridgeCorner
+                    && !world.completed(),
+                "Enter after tutorial completion did not enter Act 1");
+        require(!world.ink().hasCarry && !world.ink().stamped && world.ink().stampedLocalRect.isEmpty()
+                    && world.crateCount() == 1 && world.level().paper(Sheet::East).enabled()
+                    && game.window(Sheet::East).isVisible(),
+                "Transition to Act 1 leaked tutorial ink state or did not initialize Act 1 cleanly");
+        shot("05-act1-entered.png");
+        pressEnter();
+        require(!game.isInkTutorial() && world.level().number == 105 && !world.completed(),
+                "Enter must not trigger inside Act 1");
+        key(west, Qt::Key_R, true);
+        key(west, Qt::Key_R, false);
+        game.fixedStep();
+        require(!game.isInkTutorial() && world.level().number == 105 && !world.ink().stamped && !world.completed(),
+                "R inside Act 1 after tutorial transition did not reset Act 1 cleanly");
+
+        out << "PASS real jump collision, flag, R reset, Enter guard, and tutorial-to-Act-1 transition\nVERIFY_INK_OK\n";
+        return 0;
+    } catch (const std::exception &error) {
+        out << "VERIFY_INK_FAIL " << error.what() << Qt::endl;
+        return 1;
+    }
+}
+
+int verifyIntegratedTutorials(const QString &destination)
+{
+    const QDir directory(destination);
+    QFile log(directory.filePath(QStringLiteral("verify.log")));
+    if (!QDir().mkpath(directory.absolutePath()) || !log.open(QIODevice::WriteOnly | QIODevice::Text))
+        return 1;
+    QTextStream out(&log);
+    try {
+        const auto levels = loadLevels(QCoreApplication::applicationDirPath());
+        require(levels.stages.size() == stageCount, "Expected eight formal stages");
+        for (int stage = 0; stage < stageCount; ++stage) {
+            const auto &level = levels.stages[stage];
+            require(level.number == stage + 1 && !level.isTutorial
+                        && level.title == QStringLiteral("%1").arg(stage + 1, 2, 10, QLatin1Char('0')),
+                    "Formal chapter title or index is incorrect");
+        }
+
+        GameController game(levels, QRect(QPoint(), workSize));
+        game.start(false);
+        auto &title = game.titleWindow();
+        auto &west = game.window(Sheet::West);
+        const auto &world = game.world();
+        const auto shot = [&](const char *name) {
+            saveCapture(directory, name, SketchPainter::desktop(captureSize, world, &game.vfx()));
+        };
+        const auto openChapter = [&](int stage) {
+            game.showHome();
+            game.showChapters();
+            saveCapture(directory, "00-chapters.png", SketchPainter::titleDesktop(captureSize, title));
+            require(!title.chapterFinished(stage), "A tutorial incorrectly completed its formal chapter");
+            const QPoint pick = title.mapToGlobal(title.buttonRect(stage).center().toPoint());
+            mouse(title, QEvent::MouseButtonPress, pick);
+            mouse(title, QEvent::MouseButtonRelease, pick);
+            require(game.screen() == AppScreen::Playing && game.isStageTutorial()
+                        && world.level().title == levels.stages[stage].title
+                        && world.level().goalStyle == GoalStyle::Flag,
+                    "Clicking the chapter number did not open its flag tutorial");
+        };
+        const auto dragPaper = [&](Sheet sheet, QPointF position) {
+            auto &paper = game.window(sheet);
+            const QPoint local(30, 45);
+            const QPoint grab = paper.mapToGlobal(local);
+            const QPoint end = game.screenRect(QRectF(position, QSizeF(1, 1))).topLeft() + local;
+            mouse(paper, QEvent::MouseButtonPress, grab);
+            mouse(paper, QEvent::MouseMove, end);
+            mouse(paper, QEvent::MouseButtonRelease, end);
+            return game.fixedStep();
+        };
+        const auto localLeft = [&](Sheet sheet) {
+            return world.player().body.left() - world.paper(sheet).worldOrigin.x();
+        };
+        const auto advance = [&](int ticks) {
+            for (int frame = 0; frame < ticks; ++frame)
+                require(game.fixedStep().reset == ResetReason::None, "Tutorial route unexpectedly reset");
+        };
+        const auto walk = [&](int direction, int frameLimit, const auto &done) {
+            const auto moveKey = direction > 0 ? Qt::Key_D : Qt::Key_A;
+            key(west, moveKey, true);
+            for (int frame = 0; frame < frameLimit && !done(); ++frame)
+                advance(1);
+            key(west, moveKey, false);
+            require(done(), QStringLiteral("Tutorial walk missed its target at x=%1, y=%2, sheet=%3")
+                        .arg(world.player().body.left()).arg(world.player().body.bottom())
+                        .arg(sheetIndex(world.player().owner)));
+        };
+        const auto jump = [&] {
+            key(west, Qt::Key_Space, true);
+            const auto first = game.fixedStep();
+            key(west, Qt::Key_Space, false);
+            require(first.jumped && first.reset == ResetReason::None, "Expected a grounded tutorial jump");
+        };
+        const auto finish = [&](int stage, GoalStyle goal) {
+            require(!game.isStageTutorial() && world.level().number == stage
+                        && world.level().goalStyle == goal && !world.completed(),
+                    "Tutorial flag did not enter a fresh formal stage automatically");
+            require(!world.ink().stamped && !world.ink().hasCarry && !world.verso().flipped,
+                    "Tutorial ink or orientation leaked into the formal stage");
+            tap(west, Qt::Key_R);
+            advance(1);
+            require(!game.isStageTutorial() && world.level().number == stage,
+                    "Reset in the formal stage returned to its tutorial");
+        };
+
+        openChapter(6);
+        shot("07-tutorial.png");
+        const auto stamp = [&] {
+            const auto lens = world.window(Sheet::Lens).size();
+            const auto sample = world.inkTemplateWorldRect().center() - QPointF(lens.width(), lens.height()) / 2;
+            require(dragPaper(Sheet::Lens, sample).inkAction == InkAction::Captured, "07 failed to pick up ink");
+            const auto aligned = world.window(Sheet::Lens).topLeft()
+                + world.inkTargetWorldRect().topLeft() - world.inkCarryWorldRect().topLeft();
+            require(dragPaper(Sheet::Lens, aligned).inkAction == InkAction::Stamped, "07 failed to stamp its step");
+        };
+        stamp();
+        tap(west, Qt::Key_R);
+        advance(1);
+        require(game.isStageTutorial() && !world.ink().stamped, "07 tutorial reset did not clear the stamp");
+        stamp();
+        walk(1, 100, [&] { return localLeft(Sheet::West) >= 306; });
+        jump();
+        advance(11);
+        walk(1, 22, [&] { return localLeft(Sheet::West) >= 370; });
+        advance(45);
+        require(closeTo(world.player().body.bottom() - world.paper(Sheet::West).worldOrigin.y(), 262.0),
+                "07 did not land on the tutorial's printed platform");
+        walk(1, 20, [&] { return localLeft(Sheet::West) >= 405; });
+        jump();
+        walk(1, 80, [&] { return !game.isStageTutorial(); });
+        finish(7, GoalStyle::BridgeCorner);
+        shot("07-formal.png");
+
+        openChapter(7);
+        require(!title.chapterFinished(6), "Completing only the 07 tutorial stamped the chapter");
+        shot("08-tutorial.png");
+        const auto flip = [&] {
+            const auto crease = world.window(Sheet::Hub);
+            dragPaper(Sheet::East, QPointF(crease.left() - world.window(Sheet::East).width(), crease.top()));
+            tap(west, Qt::Key_F);
+            require(game.fixedStep().versoAction == VersoAction::Flipped && world.verso().flipped,
+                    "08 failed to flip the empty tutorial window");
+        };
+        flip();
+        tap(west, Qt::Key_R);
+        advance(1);
+        require(game.isStageTutorial() && !world.verso().flipped, "08 tutorial reset did not restore the page orientation");
+        flip();
+        const auto start = world.window(Sheet::West);
+        dragPaper(Sheet::East, QPointF(start.right(), start.top() + 188.0 - 240.0));
+        walk(1, 140, [&] { return world.player().owner == Sheet::East && localLeft(Sheet::East) >= 48; });
+        const qreal height = world.window(Sheet::East).top();
+        dragPaper(Sheet::Hub, QPointF(316, height));
+        dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).right(), world.window(Sheet::Hub).top()));
+        walk(-1, 145, [&] { return !game.isStageTutorial(); });
+        finish(8, GoalStyle::CreaseCorner);
+        shot("08-formal.png");
+        game.showHome();
+        game.showChapters();
+        require(!title.chapterFinished(7), "Completing only the 08 tutorial stamped the chapter");
+
+        out << "PASS numbered chapter clicks, real ink/flip and tutorial flag collisions, immediate formal transitions,"
+               " phase-preserving reset, and chapter stamps reserved for formal completion\nVERIFY_INTEGRATED_OK\n";
+        return 0;
+    } catch (const std::exception &error) {
+        out << "VERIFY_INTEGRATED_FAIL " << error.what() << Qt::endl;
+        return 1;
+    }
+}
+
 int verify(const QString &destination, bool runPerf = true)
 {
     const QDir directory(destination);
@@ -2234,6 +3938,8 @@ int verify(const QString &destination, bool runPerf = true)
         << ", logical desktop " << QApplication::primaryScreen()->availableGeometry().size().width() << 'x'
         << QApplication::primaryScreen()->availableGeometry().size().height()
         << ", native gameplay area 853x440, level data " << levels.source << Qt::endl;
+    auto nativeLevels = levels;
+    nativeLevels.stages.resize(nativeStageCount);
     bool passed = true;
     const auto test = [&](const char *name, const auto &run) {
         try {
@@ -2255,11 +3961,11 @@ int verify(const QString &destination, bool runPerf = true)
         require(json == embedded.readAll(), "external and embedded level data differ");
         verifyNotes(levels, json, QCoreApplication::applicationDirPath());
         out << "PASS runtime  qwindows, shipped JSON equals embedded JSON" << Qt::endl;
-        out << "PASS notes  empty chapter 2-8 hints in both shipped data and embedded fallback" << Qt::endl;
+        out << "PASS notes  empty original chapter 2-6 hints in shipped data and embedded fallback" << Qt::endl;
     });
     test("crop and layout boundaries", [&] {
         verifySpikeBounds();
-        verifyLayout(levels);
+        verifyLayout(nativeLevels);
         out << "PASS geometry  4x4 threshold, 2px gap, 48px overlap, layout 853x440 to 2560x1440" << Qt::endl;
     });
     test("orthogonal seams and recovery", [&] { verifySeamAxes(out); });
@@ -2289,7 +3995,7 @@ int verify(const QString &destination, bool runPerf = true)
     test("title navigation", [&] { verifyTitle(levels, directory, out); });
     test("completion navigation", [&] { verifyCompletionNavigation(levels, out); });
     {
-        Run run(levels);
+        Run run(nativeLevels);
         run.recordSteps = true;
         test("stage 1 crop labels", [&] { verifyCropLabels(run, out); });
         test("Stage 1", [&] { verifyCrop(run, directory, out); });
@@ -2298,9 +4004,9 @@ int verify(const QString &destination, bool runPerf = true)
         test("gate closure", [&] { verifyGateClosure(run, out); });
         test("Stage 4", [&] { verifyScale(run, directory, out); });
         test("Stage 5", [&] { verifyMirror(run, directory, out); });
-        test("Stage 6", [&] { verifyHub(run, levels, directory, out); });
+        test("Stage 6", [&] { verifyHub(run, nativeLevels, directory, out); });
         test("native controls", [&] { verifyControls(run, out); });
-        test("fixed step batches", [&] { verifyStepBatches(levels, run.recorded, out); });
+        test("fixed step batches", [&] { verifyStepBatches(nativeLevels, run.recorded, out); });
     }
     test("raster cache", [&] { verifyRasterCache(levels, out); });
     test("external BGM", [&] { verifyExternalBgm(levels, out); });
@@ -2340,12 +4046,38 @@ int main(int argc, char *argv[])
         && !arguments.at(2).trimmed().isEmpty()) {
         return verify(arguments.at(2), false);
     }
+    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-ink"))
+        return verifyInk(arguments.at(2));
+    if (arguments.size() == 3 && (arguments.at(1) == QStringLiteral("--verify-borrow")
+                                  || arguments.at(1) == QStringLiteral("--verify-single-print")))
+        return verifyBorrowStep(arguments.at(2));
+    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-verso"))
+        return verifyVerso(arguments.at(2));
+    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-verso-stairs"))
+        return verifyVersoStairs(arguments.at(2));
+    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-verso-finale"))
+        return verifyVersoFinale(arguments.at(2));
+    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-integrated"))
+        return verifyIntegratedTutorials(arguments.at(2));
     const auto levels = loadLevels(app.applicationDirPath());
     if (!SketchPainter::supportsInterface() || levels.stages.size() != stageCount) {
         qCritical() << "Interface glyphs or eight level definitions unavailable";
         return 1;
     }
     GameController controller(levels);
-    controller.start();
+    if (arguments.size() == 2 && (arguments.at(1) == QStringLiteral("--ink-tutorial")
+                                  || arguments.at(1) == QStringLiteral("--ink-prototype")))
+        controller.startInkPrototype();
+    else if (arguments.size() == 2 && (arguments.at(1) == QStringLiteral("--borrow-step")
+                                       || arguments.at(1) == QStringLiteral("--single-print")))
+        controller.startInkPrototype(true, true);
+    else if (arguments.size() == 2 && arguments.at(1) == QStringLiteral("--verso"))
+        controller.startVerso();
+    else if (arguments.size() == 2 && arguments.at(1) == QStringLiteral("--verso-stairs"))
+        controller.startVersoStairs();
+    else if (arguments.size() == 2 && arguments.at(1) == QStringLiteral("--verso-finale"))
+        controller.startVersoFinale();
+    else
+        controller.start();
     return app.exec();
 }

@@ -16,6 +16,8 @@ enum class CornerAction {
     Stage4,
     Stage5,
     Stage6,
+    Stage7,
+    Stage8,
     Reset,
     Backdrop,
     Mute,
@@ -29,6 +31,7 @@ public:
     bool setPaperState(const PaperState &paper, const QRect &screenGeometry);
     void present();
     void updateControls();
+    void invalidatePage();
     void configure(const PaperSize &size);
     void cancelDrag();
 
@@ -40,6 +43,7 @@ public:
     static constexpr std::array cornerActions{
         CornerAction::Home, CornerAction::Stage1, CornerAction::Stage2, CornerAction::Stage3,
         CornerAction::Stage4, CornerAction::Stage5, CornerAction::Stage6,
+        CornerAction::Stage7, CornerAction::Stage8,
         CornerAction::Reset, CornerAction::Backdrop, CornerAction::Mute, CornerAction::Quit
     };
     static constexpr int buttonCount = cornerActions.size();
@@ -57,6 +61,7 @@ protected:
 private:
     void updateCursor(const QPointF &position);
     std::optional<CornerAction> buttonAt(const QPointF &position) const;
+    bool versoClipAt(const QPointF &position) const;
     void dragTo(const QPointF &globalPosition);
 
     Sheet m_sheet;
@@ -70,4 +75,5 @@ private:
     Qt::Edges m_resizeEdges;
     Qt::Edges m_hoverEdges;
     std::optional<CornerAction> m_hoverAction;
+    bool m_hoverClip = false;
 };

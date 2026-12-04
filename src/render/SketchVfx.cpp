@@ -348,7 +348,7 @@ VfxStepSignals SketchVfx::observe(const WorldSimulation &world,
         });
         if (isNew) {
             sig.seamSnapped = true;
-            m_seamGlows.append({seam.first, seam.second, seam.vertical, 1.0});
+            m_seamGlows.append({seam.first, seam.second, seam.vertical, seam.start, seam.end, 1.0});
             emitSeamBurst(seam, world);
         }
     }
@@ -409,7 +409,46 @@ VfxStepSignals SketchVfx::observe(const WorldSimulation &world,
         }
     }
 
-    // 9. Stage completion celebration confetti!
+    // Prototype interaction effects.
+    if (events.inkAction == InkAction::Captured) {
+        const QPointF center = world.inkTemplateWorldRect().center();
+        spawnRing(center, 8.0, 40.0, Pencil::amber, 0.38);
+        spawnSparks(center, 7, Pencil::amber, 28.0, 82.0);
+    } else if (events.inkAction == InkAction::Stamped) {
+        const QPointF center = world.inkTargetWorldRect().center();
+        spawnRing(center, 8.0, 48.0, Pencil::mint, 0.44);
+        spawnSparks(center, 10, Pencil::mint, 36.0, 104.0);
+        spawnScraps(center, 8, {QColor("#FFFDF7"), QColor("#E8DEC8"), Pencil::mint}, 32.0, 92.0, -45.0);
+    } else if (events.inkAction == InkAction::BlockedByBody) {
+        const QPointF center = world.inkTargetWorldRect().center();
+        m_shakeTime = 0.14;
+        spawnRing(center, 8.0, 34.0, Pencil::red, 0.30);
+    }
+
+    if (events.versoAction == VersoAction::Flipped && world.level().verso) {
+        const Sheet leaf = world.level().verso->leafSheet;
+        for (qsizetype i = m_seamGlows.size() - 1; i >= 0; --i) {
+            if (m_seamGlows[i].first == leaf || m_seamGlows[i].second == leaf)
+                m_seamGlows.removeAt(i);
+        }
+        const QPointF clipCenter = world.versoClipWorldRect().center();
+        spawnRing(clipCenter, 8.0, 44.0, Pencil::mint, 0.42);
+        spawnSparks(clipCenter, 10, Pencil::mint, 32.0, 96.0);
+        spawnScraps(world.window(leaf).center(), 10,
+                    {QColor("#FFFDF7"), QColor("#E8DEC8"), Pencil::mint}, 36.0, 108.0, -48.0);
+    } else if (events.versoAction == VersoAction::BlockedByBody && world.level().verso) {
+        const QPointF clipCenter = world.versoClipWorldRect().center();
+        m_shakeTime = 0.14;
+        spawnRing(clipCenter, 8.0, 34.0, Pencil::red, 0.30);
+    }
+
+    if (events.linkageToggled && world.level().linkage) {
+        const QPointF leverPos = world.linkageLeverWorldPos() + QPointF(0.0, -14.0);
+        const QColor color = world.linkage().toggled ? Pencil::mint : Pencil::amber;
+        spawnRing(leverPos, 6.0, 38.0, color, 0.36);
+        spawnSparks(leverPos, 8, color, 28.0, 86.0);
+    }
+
     if (events.completed) {
         const QPointF origin = world.paper(player.owner).worldOrigin;
         QPointF burstCenter = player.body.center();
@@ -490,7 +529,8 @@ HeroMood SketchVfx::heroMood(const WorldSimulation &world) const
 qreal SketchVfx::seamFlash(const OpenSeam &seam) const
 {
     for (const auto &g : m_seamGlows) {
-        if (g.first == seam.first && g.second == seam.second && g.vertical == seam.vertical)
+        if (g.first == seam.first && g.second == seam.second && g.vertical == seam.vertical
+            && qMin(g.end, seam.end) > qMax(g.start, seam.start))
             return qBound(0.0, g.flash, 1.0);
     }
     return 0.0;

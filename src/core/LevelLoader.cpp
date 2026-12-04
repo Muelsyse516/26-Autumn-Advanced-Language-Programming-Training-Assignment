@@ -202,7 +202,7 @@ QList<LevelData> parse(const QByteArray &json, const QString &path)
             return {};
         result.append(level);
     }
-    return result.size() == stageCount ? result : QList<LevelData>();
+    return result.size() == nativeStageCount ? result : QList<LevelData>();
 }
 
 Levels read(const QString &path)
@@ -216,10 +216,400 @@ Levels read(const QString &path)
 
 Levels loadLevels(const QString &applicationDirectory)
 {
-    const auto packaged = read(QDir(applicationDirectory).filePath("levels/windows_levels.json"));
-    if (!packaged.stages.isEmpty())
-        return packaged;
-    return read(QStringLiteral(":/levels/windows_levels.json"));
+    auto levels = read(QDir(applicationDirectory).filePath("levels/windows_levels.json"));
+    if (levels.stages.isEmpty())
+        levels = read(QStringLiteral(":/levels/windows_levels.json"));
+    if (levels.stages.isEmpty())
+        return levels;
+
+    auto span = createBorrowStepLevel();
+    span.number = nativeStageCount + 1;
+    span.title = QStringLiteral("07");
+    levels.stages.append(span);
+
+    auto verso = createVersoFinaleLevel();
+    verso.number = nativeStageCount + 2;
+    verso.title = QStringLiteral("08");
+    levels.stages.append(verso);
+    return levels;
+}
+
+std::optional<LevelData> createStageTutorial(int stageIndex)
+{
+    if (stageIndex == nativeStageCount) {
+        auto level = createInkPrototypeLevel();
+        level.number = 109;
+        level.title = QStringLiteral("07");
+        level.isTutorial = true;
+        return level;
+    }
+    if (stageIndex == nativeStageCount + 1) {
+        auto level = createVersoLevel();
+        level.number = 110;
+        level.title = QStringLiteral("08");
+        level.isTutorial = true;
+        level.goalStyle = GoalStyle::Flag;
+
+        level.pages[sheetIndex(Sheet::West)].crates.clear();
+        level.pages[sheetIndex(Sheet::East)].platforms = {QRectF(0, 240, 272, 76)};
+        auto &goal = level.pages[sheetIndex(Sheet::Hub)];
+        goal.platforms = {QRectF(0, 240, 244, 32)};
+        goal.flag = QPointF(76, 240);
+        return level;
+    }
+    return std::nullopt;
+}
+
+LevelData createInkPrototypeLevel()
+{
+    LevelData level;
+    // Distinct cache key (> stageCount) so prototype sprites never collide with stages 1-8.
+    level.number = 99;
+    level.title = QStringLiteral("初印 · Trace");
+    level.lensAntiGravity = false;
+
+    level.papers[sheetIndex(Sheet::West)] = {
+        QSize(620, 380), QSize(260, 296), QSize(620, 380),
+        Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge,
+        Qt::Edges{}
+    };
+    level.papers[sheetIndex(Sheet::Lens)] = {
+        QSize(156, 104), QSize(156, 104), QSize(156, 104),
+        Qt::Edges{},
+        Qt::Edges{}
+    };
+
+    const QRectF templateRect(96, 132, 92, 18);
+    const QRectF targetRect(348, 262, 92, 18);
+
+    auto &west = level.pages[sheetIndex(Sheet::West)];
+    west.platforms = {
+        QRectF(0, 340, 620, 40),      // Ground floor
+        QRectF(440, 184, 180, 156),   // High cliff wall (156px climb: unreachable in one 91.85px jump)
+        templateRect                  // Single solid template platform
+    };
+    west.flag = QPointF(564, 184);
+    level.spawn = QPointF(56, 312);
+    level.inkPuzzle = InkPuzzleSpec{Sheet::West, templateRect, Sheet::West, targetRect, 18.0, {}};
+    return level;
+}
+
+LevelData createBorrowStepLevel()
+{
+    auto level = createInkPrototypeLevel();
+    level.number = 105;
+    level.title = QStringLiteral("纸隙浮桥 · Span");
+    level.lensAntiGravity = false;
+    level.horizontalPaperTravel = false;
+    level.westLiftLatch.clear();
+    level.goalStyle = GoalStyle::BridgeCorner;
+
+    const QRectF templateRect(182, 34, 140, 18);
+    const QRectF lowBridgeRect(272, 324, 140, 18);
+    const QRectF highBridgeRect(228, 192, 140, 18);
+
+    level.papers[sheetIndex(Sheet::West)] = {
+        QSize(412, 368), QSize(412, 368), QSize(412, 368), {}, Qt::RightEdge
+    };
+    level.papers[sheetIndex(Sheet::East)] = {
+        QSize(224, 288), QSize(224, 120), QSize(224, 288), Qt::BottomEdge, Qt::LeftEdge
+    };
+    level.papers[sheetIndex(Sheet::Lens)] = {
+        QSize(176, 76), QSize(176, 76), QSize(176, 76), {}, {}
+    };
+
+    auto &west = level.pages[sheetIndex(Sheet::West)];
+    west.platforms = {
+        QRectF(0, 324, 272, 44),     // Low start floor (player + crate)
+        QRectF(236, 256, 176, 18),   // Lower tunnel roof (blocks jumping over low pit without stamp)
+        QRectF(394, 210, 18, 46),    // Middle seam divider between low and upper doorways
+        QRectF(368, 192, 44, 18),    // Upper seam threshold inside Gate A
+        QRectF(394, 0, 18, 126),     // Top seam header above Gate A
+        QRectF(0, 192, 144, 18),     // Upper-left goal ledge (Bridge Pattern Paper Corner)
+        templateRect                 // Single solid ink template bar
+    };
+    west.spikes = {
+        {{272, 346, 140, 22}, false}, // Lower pit spikes (bridged by low stamp)
+        {{236, 238, 158, 18}, false}  // Tunnel roof spikes (prevents crate-jump or seam shortcut on roof)
+    };
+    west.crates = {QPointF(156, 292)};
+    west.buttons.clear();
+    west.gates = {{QStringLiteral("A"), QRectF(394, 126, 18, 66)}};
+    west.flag = QPointF(54, 192);
+
+    auto &east = level.pages[sheetIndex(Sheet::East)];
+    east.platforms = {
+        QRectF(0, 0, 18, 130),       // Upper-left seam wall (seals left edge when cropped up to y=120)
+        QRectF(104, 120, 120, 168)   // Solid right block & Button A deck (left shaft x=18..104 lifts crate+player)
+    };
+    east.spikes = {{{0, 264, 104, 24}, false}};
+    east.crates.clear();
+    east.buttons = {{QStringLiteral("A"), QRectF(172, 112, 44, 8), false}};
+    east.gates.clear();
+    east.flag.reset();
+
+    level.spawn = QPointF(40, 296);
+    level.inkPuzzle = InkPuzzleSpec{Sheet::West, templateRect, Sheet::West, lowBridgeRect, 18.0, highBridgeRect};
+    return level;
+}
+
+LevelData createVersoLevel()
+{
+    LevelData level;
+    // Distinct cache key (> stageCount) so Act 2 sprites never collide with stages 1-8 or Act 1.
+    level.number = 106;
+    level.title = QStringLiteral("折痕回廊 · Verso");
+    level.lensAntiGravity = false;
+    level.horizontalPaperTravel = false;
+    level.goalStyle = GoalStyle::CreaseCorner;
+
+    // A (West): start page with player + sole wooden crate; doorway faces right.
+    level.papers[sheetIndex(Sheet::West)] = {
+        QSize(280, 228), QSize(280, 228), QSize(280, 228), {}, Qt::RightEdge
+    };
+    // B (East): movable flippable leaf; initially both high and low doorways face right.
+    level.papers[sheetIndex(Sheet::East)] = {
+        QSize(272, 316), QSize(272, 316), QSize(272, 316), {}, Qt::RightEdge
+    };
+    // C (Hub): goal page with left binding crease spine and right doorway.
+    level.papers[sheetIndex(Sheet::Hub)] = {
+        QSize(244, 272), QSize(244, 272), QSize(244, 272), {}, Qt::RightEdge
+    };
+
+    auto &west = level.pages[sheetIndex(Sheet::West)];
+    west.platforms = {
+        QRectF(0, 188, 280, 40) // Start floor
+    };
+    west.crates = {QPointF(126, 156)};
+    level.spawn = QPointF(36, 160);
+
+    // B initial (Recto) geometry: horizontal mirror (x -> 272 - r.right()) of the Verso state.
+    // Once flipped at C's left crease edge, both high (y=92) and low (y=290) doorways open on the left.
+    auto &east = level.pages[sheetIndex(Sheet::East)];
+    east.platforms = {
+        QRectF(136, 92, 136, 16),  // High doorway ledge (Verso: x=0..136, y=92)
+        QRectF(184, 224, 88, 18),  // Low corridor ceiling (Verso: x=0..88, bottom=242 -> 48px corridor)
+        QRectF(144, 290, 128, 26), // Low corridor floor (Verso: x=0..128, y=290)
+        QRectF(96, 276, 48, 40),   // 14px step & rear push alcove (Verso: x=128..176, y=276)
+        QRectF(54, 156, 90, 18),   // Upper crate landing deck (Verso: x=128..218, y=156)
+        QRectF(0, 144, 54, 30),    // 12px crate-stop shelf leaving room behind crate (Verso: x=218..272, y=144)
+        QRectF(0, 174, 96, 142)    // Lower solid block sealing the rear alcove (Verso: x=176..272, y=174..316)
+    };
+
+    auto &hub = level.pages[sheetIndex(Sheet::Hub)];
+    hub.platforms = {
+        QRectF(0, 240, 244, 32),   // Lower floor aligned with B's low exit
+        QRectF(0, 132, 108, 108),  // High goal cliff (108px climb: impossible solo, easy with crate)
+        QRectF(198, 0, 46, 178)    // Right entry header tunnel (62px doorway y=178..240)
+    };
+    hub.flag = QPointF(44, 132);
+
+    level.verso = VersoSpec{Sheet::East, Sheet::Hub, Qt::LeftEdge, 18.0, seamOverlap};
+    return level;
+}
+
+LevelData createVersoStairsLevel()
+{
+    LevelData level;
+    // Distinct cache key (> stageCount, distinct from old Verso 106).
+    level.number = 107;
+    level.title = QStringLiteral("折痕回廊 · Stairs");
+    level.lensAntiGravity = false;
+    level.horizontalPaperTravel = false;
+    level.goalStyle = GoalStyle::CreaseCorner;
+
+    // A (West, fixed at x=0..160, y=20..244): 3 stone steps descending to right port (global y=168..216).
+    level.papers[sheetIndex(Sheet::West)] = {
+        QSize(160, 224), QSize(160, 224), QSize(160, 224), {}, Qt::RightEdge, true,
+        {{Qt::RightEdge, 148, 196}}
+    };
+    // B (East, movable & flippable 180x210): Recto starts with 3 right ports + asymmetric top shaft entry.
+    // Flipping at C's left crease swaps side ports to LeftEdge and mirrors TopEdge [50, 98] -> [82, 130].
+    level.papers[sheetIndex(Sheet::East)] = {
+        QSize(180, 210), QSize(180, 210), QSize(180, 210), {}, Qt::RightEdge | Qt::TopEdge, false,
+        {
+            {Qt::RightEdge, 39, 87, PortProfile::Triple},
+            {Qt::RightEdge, 93, 141, PortProfile::Double},
+            {Qt::RightEdge, 147, 195},
+            {Qt::TopEdge, 50, 98}
+        }
+    };
+    // C (Hub, fixed at x=370..520, y=0..222): left binding crease, 3 right ports + bottom shaft exit.
+    level.papers[sheetIndex(Sheet::Hub)] = {
+        QSize(150, 222), QSize(150, 222), QSize(150, 222), {}, Qt::RightEdge | Qt::BottomEdge, true,
+        {
+            {Qt::RightEdge, 48, 96, PortProfile::Triple},
+            {Qt::RightEdge, 102, 150, PortProfile::Double},
+            {Qt::RightEdge, 156, 204},
+            {Qt::BottomEdge, 8, 56}
+        }
+    };
+    // D (North, fixed at x=730..853, y=20..244): 3 stone steps up to Crease Pattern Paper Corner.
+    level.papers[sheetIndex(Sheet::North)] = {
+        QSize(123, 224), QSize(123, 224), QSize(123, 224), {}, Qt::LeftEdge, true,
+        {{Qt::LeftEdge, 148, 196}}
+    };
+
+    // A: 3 stone steps (A1, A2, A3).
+    auto &west = level.pages[sheetIndex(Sheet::West)];
+    west.platforms = {
+        QRectF(0, 152, 56, 72),    // A1: spawn ledge
+        QRectF(56, 174, 48, 50),   // A2: mid step
+        QRectF(104, 196, 56, 28)   // A3: right doorway threshold (global y=216)
+    };
+    level.spawn = QPointF(14, 124);
+
+    // B initial (Recto) geometry: horizontal mirror (x -> 180 - r.right()) of Verso state.
+    // 4 stone steps (B1..B4) + 1 vertical divider wall separating B mid from the 108px high->low drop shaft.
+    auto &east = level.pages[sheetIndex(Sheet::East)];
+    east.platforms = {
+        QRectF(0, 195, 180, 15),   // B1: low floor (Verso: x=0..180, y=195)
+        QRectF(56, 141, 124, 12),  // B2: mid seam floor & low ceiling (Verso: x=0..124, y=141)
+        QRectF(124, 87, 56, 8),    // B3: high seam ledge (Verso: x=0..56, y=87)
+        QRectF(56, 114, 36, 8),    // B4: high landing / climb step (Verso: x=88..124, y=114)
+        QRectF(48, 87, 8, 74)      // Divider wall (Verso: x=124..132, y=87..161; 34px pass below, 108px drop)
+    };
+
+    // C: 5 stone steps (C1..C5) + 2 thin shaft/spine walls.
+    auto &hub = level.pages[sheetIndex(Sheet::Hub)];
+    hub.platforms = {
+        QRectF(56, 96, 94, 8),     // C1: solid high corridor beam sealing C mid from C high
+        QRectF(118, 150, 32, 6),   // C2: mid seam step (y=150)
+        QRectF(64, 168, 26, 54),   // C3: upper relay step (y=168)
+        QRectF(90, 190, 28, 32),   // C4: lower relay step (y=190)
+        QRectF(118, 204, 32, 18),  // C5: low seam floor (y=204)
+        QRectF(0, 0, 8, 222),      // Left binding crease spine wall
+        QRectF(56, 104, 8, 118)    // Shaft divider wall sealing shaft (x=8..56) from C low/mid
+    };
+
+    // D: 3 stone steps (D1..D3) + Crease Corner goal.
+    auto &north = level.pages[sheetIndex(Sheet::North)];
+    north.platforms = {
+        QRectF(0, 196, 44, 28),    // D1: left doorway threshold (global y=216)
+        QRectF(44, 170, 34, 54),   // D2: mid ascent step
+        QRectF(78, 144, 45, 80)    // D3: goal terrace
+    };
+    north.flag = QPointF(100, 144);
+
+    level.verso = VersoSpec{Sheet::East, Sheet::Hub, Qt::LeftEdge, 18.0, seamOverlap};
+    return level;
+}
+
+LevelData createVersoFinaleLevel()
+{
+    LevelData level;
+    // Distinct cache key (> stageCount, distinct from Verso 106 and Verso Stairs 107).
+    level.number = 108;
+    level.title = QStringLiteral("折痕回廊 · Verso");
+    level.lensAntiGravity = false;
+    level.horizontalPaperTravel = false;
+    level.goalStyle = GoalStyle::CreaseCorner;
+
+    // A (West, 260x230, freely draggable): start chamber with player + crate; exclusive Arch mid port.
+    level.papers[sheetIndex(Sheet::West)] = {
+        QSize(260, 230), QSize(260, 230), QSize(260, 230), {}, Qt::RightEdge, false,
+        {{Qt::RightEdge, 132, 188, PortProfile::Arch}}
+    };
+    // B (East, 276x268, freely draggable & flippable):
+    // Recto LeftEdge: [Mid Arch (from A), Low Dovetail (mirrors to RightEdge for D)].
+    // Recto RightEdge: [High Triple, Mid Double, Low Single] matching C's 3 tiers.
+    level.papers[sheetIndex(Sheet::East)] = {
+        QSize(276, 268), QSize(276, 268), QSize(276, 268), {}, Qt::LeftEdge | Qt::RightEdge, false,
+        {
+            {Qt::LeftEdge, 100, 156, PortProfile::Arch},
+            {Qt::LeftEdge, 186, 242, PortProfile::Dovetail},
+            {Qt::RightEdge, 22, 76, PortProfile::Triple},
+            {Qt::RightEdge, 100, 156, PortProfile::Double},
+            {Qt::RightEdge, 186, 242, PortProfile::Single}
+        }
+    };
+    // C (Hub, 284x276, freely draggable): dual 3-tier walls, G1/G2 linkage, right-edge binding crease.
+    level.papers[sheetIndex(Sheet::Hub)] = {
+        QSize(284, 276), QSize(284, 276), QSize(284, 276), {}, Qt::LeftEdge | Qt::RightEdge, false,
+        {
+            {Qt::LeftEdge, 26, 80, PortProfile::Triple},
+            {Qt::LeftEdge, 104, 160, PortProfile::Double},
+            {Qt::LeftEdge, 190, 246, PortProfile::Single},
+            {Qt::RightEdge, 26, 80, PortProfile::Triple},
+            {Qt::RightEdge, 104, 160, PortProfile::Double},
+            {Qt::RightEdge, 190, 246, PortProfile::Single}
+        }
+    };
+    // D (North, 260x230, freely draggable): exclusive Dovetail low port, P2/G3 chamber, Crease Corner goal.
+    level.papers[sheetIndex(Sheet::North)] = {
+        QSize(260, 230), QSize(260, 230), QSize(260, 230), {}, Qt::LeftEdge, false,
+        {{Qt::LeftEdge, 134, 190, PortProfile::Dovetail}}
+    };
+
+    // A: flat start floor with thick 42px solid base so compact initial overlap with D only touches stone.
+    auto &west = level.pages[sheetIndex(Sheet::West)];
+    west.platforms = {
+        QRectF(0, 188, 260, 42),   // Solid start floor & foundation
+        QRectF(244, 114, 16, 18)   // Doorway lintel above Arch exit
+    };
+    west.crates = {QPointF(132, 156)};
+    level.spawn = QPointF(42, 160);
+
+    // B (Recto): Left-mid drop shaft + recovery step; full-width low corridor; Right-mid -> High staircase.
+    // Horizontal mirror (x -> 276 - r.right()) turns the staircase into the C-right descent/ascent route
+    // and moves the Low Dovetail port to B's RightEdge to mate with D.
+    auto &east = level.pages[sheetIndex(Sheet::East)];
+    east.platforms = {
+        QRectF(0, 242, 276, 26),   // Full-width low corridor floor
+        QRectF(0, 156, 48, 12),    // Left-mid entry shelf from A (48px behind dropped crate)
+        QRectF(94, 198, 24, 8),    // Recovery step to climb back to A (36px clearance underneath for crate)
+        QRectF(118, 0, 12, 176),   // Vertical divider wall sealing drop shaft from stairs (66px clearance below)
+        QRectF(130, 156, 146, 14), // Right-mid floor sealing low corridor from stairs
+        QRectF(130, 116, 56, 12),  // Intermediate stone climb step (40px above mid, 34px chimney)
+        QRectF(220, 76, 56, 12)    // High seam ledge (40px above step, 34px horizontal gap)
+    };
+
+    // C: Full-width solid high beam, central divider + G1 (high) / G2 (low) gates, P1 pressure plate,
+    // symmetric low<->mid stairwells with 36px crate clearance underneath, and linkage lever L on high-right.
+    auto &hub = level.pages[sheetIndex(Sheet::Hub)];
+    hub.platforms = {
+        QRectF(0, 246, 284, 30),   // Full-width low floor
+        QRectF(0, 80, 284, 14),    // Full-width high beam sealing mid from high
+        QRectF(134, 0, 16, 20),    // High gate G1 header
+        QRectF(134, 94, 16, 78),   // Central mid divider wall sealing left-mid from right-mid
+        QRectF(0, 160, 40, 12),    // Left-mid seam ledge (32px clear chimney to step)
+        QRectF(72, 202, 28, 8),    // Left low->mid step (36px clearance below for crate)
+        QRectF(244, 160, 40, 12),  // Right-mid seam ledge (32px clear chimney to step)
+        QRectF(184, 202, 28, 8)    // Right low<->mid bidirectional step (36px clearance below for crate)
+    };
+    hub.buttons = {
+        {QStringLiteral("P1"), QRectF(96, 238, 38, 8), false}
+    };
+    hub.gates = {
+        {QStringLiteral("G1"), QRectF(134, 20, 16, 60)},
+        {QStringLiteral("G2"), QRectF(134, 172, 16, 74)}
+    };
+
+    // D: Low entry corridor, P2 plate backed solidly by goal pedestal, sealed G3 chamber with Crease Corner.
+    auto &north = level.pages[sheetIndex(Sheet::North)];
+    north.platforms = {
+        QRectF(0, 190, 260, 40),   // Low floor & foundation
+        QRectF(136, 128, 124, 62), // Goal pedestal (x=136 backstop stably seats crate on P2)
+        QRectF(168, 56, 92, 14)    // Goal chamber roof sealed to right edge (y=0..56 empty sky)
+    };
+    north.buttons = {
+        {QStringLiteral("D"), QRectF(94, 182, 42, 8), false}
+    };
+    north.gates = {
+        {QStringLiteral("D"), QRectF(168, 70, 18, 58)}
+    };
+    north.flag = QPointF(224, 128);
+
+    level.verso = VersoSpec{Sheet::East, Sheet::Hub, Qt::RightEdge, 18.0, seamOverlap};
+    level.linkage = LinkageSpec{
+        Sheet::Hub,
+        QPointF(214, 80),
+        QRectF(186, 40, 56, 40),
+        QStringLiteral("P1"),
+        QStringLiteral("G1"),
+        QStringLiteral("G2")
+    };
+    return level;
 }
 
 LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
@@ -236,6 +626,72 @@ LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
         if (!size.isEmpty())
             layout[sheetIndex(sheet)] = {QPointF(x, y), QRectF(QPointF(), size)};
     };
+    if (level.verso && level.linkage) {
+        if (workArea.width() >= 1136) {
+            const int totalPaperW = west.width() + east.width() + hub.width() + north.width();
+            const int gapX = qMin(28, (workArea.width() - totalPaperW) / 5);
+            const int x0 = qMax(8, (workArea.width() - (totalPaperW + gapX * 3)) / 2);
+            const auto cy = [&](const QSize &s) { return qMax(12, (workArea.height() - s.height()) / 2); };
+            place(Sheet::West, west, x0, cy(west));
+            place(Sheet::East, east, x0 + west.width() + gapX, cy(east));
+            place(Sheet::Hub, hub, x0 + west.width() + gapX + east.width() + gapX, cy(hub));
+            place(Sheet::North, north, x0 + west.width() + gapX + east.width() + gapX + hub.width() + gapX, cy(north));
+        } else if (workArea.height() >= 496) {
+            const int stripW = west.width() + east.width() + hub.width();
+            const int gapX = qBound(10, (workArea.width() - stripW) / 4, 28);
+            const int x0 = qMax(8, (workArea.width() - (stripW + gapX * 2)) / 2);
+            const int gapY = qMin(24, (workArea.height() - west.height() - north.height()) / 3);
+            const int y0 = qMax(12, (workArea.height() - (west.height() + north.height() + gapY)) / 2);
+            const int midY = qMax(12, (workArea.height() - hub.height()) / 2);
+            place(Sheet::West, west, x0, y0);
+            place(Sheet::North, north, x0, y0 + west.height() + gapY);
+            place(Sheet::East, east, x0 + west.width() + gapX, midY + 4);
+            place(Sheet::Hub, hub, x0 + west.width() + gapX + east.width() + gapX, midY);
+        } else {
+            const int stripW = west.width() + east.width() + hub.width();
+            const int spareW = qMax(0, workArea.width() - stripW);
+            const int marginX = qBound(4, spareW / 5, 16);
+            const int gapBC = qBound(8, spareW / 5, 14);
+            const int staggerX = qBound(8, spareW / 4, 16);
+            const int gapDB = qMax(6, spareW - marginX * 2 - gapBC - staggerX);
+            const int aX = marginX;
+            const int dX = aX + staggerX;
+            const int bX = dX + north.width() + gapDB;
+            const int cX = qMin(workArea.width() - hub.width() - 4, bX + east.width() + gapBC);
+            const int spareH = qMax(0, workArea.height() - 430);
+            const int aY = qBound(8, 10 + spareH / 4, 22);
+            const int dY = qBound(aY + 194,
+                                  workArea.height() - north.height() - qBound(6, spareH / 3, 18),
+                                  workArea.height() - north.height() - 4);
+            const int cY = qMax(12, (workArea.height() - hub.height()) / 2);
+            place(Sheet::West, west, aX, aY);
+            place(Sheet::North, north, dX, dY);
+            place(Sheet::East, east, bX, cY + 4);
+            place(Sheet::Hub, hub, cX, cY);
+        }
+        return layout;
+    }
+    if (level.verso && !north.isEmpty()) {
+        // Keep C pinned at y=0 so B.top >= 0 preserves the low-to-mid/high anti-skip on any desktop height.
+        const int offsetX = qMax(0, (workArea.width() - 853) / 2);
+        place(Sheet::West, west, offsetX + 0, 20);
+        place(Sheet::Hub, hub, offsetX + 370, 0);
+        place(Sheet::North, north, offsetX + 730, 20);
+        place(Sheet::East, east, offsetX + 168, 226);
+        return layout;
+    }
+    if (level.verso) {
+        constexpr int versoGap = 22;
+        const int strip = west.width() + east.width() + hub.width() + versoGap * 2;
+        const int x = qMax(4, (workArea.width() - strip) / 2);
+        const auto centerY = [&](const QSize &size) {
+            return qBound(top, (workArea.height() - size.height()) / 2, qMax(top, workArea.height() - size.height() - top));
+        };
+        place(Sheet::West, west, x, centerY(west));
+        place(Sheet::East, east, x + west.width() + versoGap, centerY(east));
+        place(Sheet::Hub, hub, x + west.width() + versoGap + east.width() + versoGap, centerY(hub));
+        return layout;
+    }
     if (!north.isEmpty() || !hub.isEmpty()) {
         constexpr int rowGap = 22;
         const int bottomHeight = qMax(west.height(), qMax(east.height(), qMax(hub.height(), lens.height())));

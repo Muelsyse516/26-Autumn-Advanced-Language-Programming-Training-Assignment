@@ -56,7 +56,11 @@ QRectF TitleWindow::logicalButtonRect(int index) const
         return QRectF(38, 184 + index * 46, 208, 38);
     if (index == m_levels.stages.size())
         return QRectF(40, 326, 118, 32);
-    return QRectF(40 + (index % 2) * 256, 92 + (index / 2) * 72, 244, 58);
+    const bool extended = m_levels.stages.size() > nativeStageCount;
+    const int top = extended ? 88 : 92;
+    const int rowPitch = extended ? 58 : 72;
+    const int height = extended ? 48 : 58;
+    return QRectF(40 + (index % 2) * 256, top + (index / 2) * rowPitch, 244, height);
 }
 
 QRectF TitleWindow::logicalMuteButtonRect() const

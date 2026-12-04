@@ -49,6 +49,12 @@ public:
     explicit GameController(Levels levels, QRect workArea = {});
     ~GameController() override;
     void start(bool animate = true);
+    void startInkPrototype(bool animate = true, bool borrow = false);
+    void startVerso(bool animate = true);
+    void startVersoStairs(bool animate = true);
+    void startVersoFinale(bool animate = true);
+    void resetInkPrototype();
+    void requestVersoFlip();
     void showHome();
     void showChapters();
     void playFromTitle();
@@ -67,11 +73,17 @@ public:
     void playUiClick();
     void requestQuit();
     void requestPaper(Sheet sheet, PaperState target, bool translation);
+    void onPaperReleased(Sheet sheet);
     StepEvents fixedStep();
 
     PaperWindow &window(Sheet sheet);
     TitleWindow &titleWindow() { return *m_title; }
     AppScreen screen() const { return m_screen; }
+    bool isInkPrototype() const { return m_inkPrototype; }
+    bool isInkTutorial() const { return m_inkPrototype && m_inkTutorial; }
+    bool isStageTutorial() const { return !isStandalone() && m_world.level().isTutorial; }
+    bool isVerso() const { return m_versoMode; }
+    bool isStandalone() const { return m_inkPrototype || m_versoMode; }
     bool physicsRunning() const { return m_running; }
     const WorldSimulation &world() const { return m_world; }
     const SketchVfx &vfx() const { return m_vfx; }
@@ -94,6 +106,8 @@ private:
     void applyLayout(const LevelLayout &layout);
     void showPlaying();
     void showTitle(AppScreen screen);
+    void loadStage(const LevelData &level);
+    void reloadStage();
     void advance();
     void advanceElapsed(qint64 nanos);
     void scheduleStep();
@@ -127,6 +141,7 @@ private:
     bool m_legacyRendering = false;
     bool m_configurePapers = false;
     bool m_nextStagePending = false;
+    bool m_tutorialDonePending = false;
     bool m_journalPending = false;
     FrameTiming *m_frameTiming = nullptr;
     std::function<void()> m_beforeFrame;
@@ -134,6 +149,13 @@ private:
     std::function<void(const StepEvents &)> m_afterStep;
     bool m_jump = false;
     bool m_animate = true;
+    bool m_inkPrototype = false;
+    bool m_inkTutorial = false;
+    bool m_versoMode = false;
+    bool m_pendingLensRelease = false;
+    bool m_pendingVersoFlip = false;
+    bool m_pendingInteract = false;
+    LevelData m_inkLevel;
     bool m_backdropEnabled = false;
     bool m_hasPausedSession = false;
     AppScreen m_screen = AppScreen::TitleHome;

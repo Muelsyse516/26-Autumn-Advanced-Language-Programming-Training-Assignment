@@ -190,6 +190,11 @@ QRect GameController::screenRect(const QRectF &virtualRect) const
 
 void GameController::start(bool animate)
 {
+    m_inkPrototype = false;
+    m_inkTutorial = false;
+    m_versoMode = false;
+    m_pendingVersoFlip = false;
+    m_pendingInteract = false;
     m_animate = animate;
     m_backdrop->prime();
     if (animate) {
@@ -200,6 +205,78 @@ void GameController::start(bool animate)
     } else {
         selectStage(0);
     }
+}
+
+void GameController::startInkPrototype(bool animate, bool borrow)
+{
+    m_inkPrototype = true;
+    m_inkTutorial = !borrow;
+    m_versoMode = false;
+    m_pendingVersoFlip = false;
+    m_pendingInteract = false;
+    m_inkLevel = borrow ? createBorrowStepLevel() : createInkPrototypeLevel();
+    m_animate = animate;
+    m_backdrop->prime();
+    if (animate)
+        m_sound.enableAudio(QCoreApplication::applicationDirPath());
+    resetInkPrototype();
+}
+
+void GameController::startVerso(bool animate)
+{
+    m_inkPrototype = false;
+    m_inkTutorial = false;
+    m_versoMode = true;
+    m_pendingVersoFlip = false;
+    m_pendingInteract = false;
+    m_inkLevel = createVersoLevel();
+    m_animate = animate;
+    m_backdrop->prime();
+    if (animate)
+        m_sound.enableAudio(QCoreApplication::applicationDirPath());
+    resetInkPrototype();
+}
+
+void GameController::startVersoStairs(bool animate)
+{
+    m_inkPrototype = false;
+    m_inkTutorial = false;
+    m_versoMode = true;
+    m_pendingVersoFlip = false;
+    m_pendingInteract = false;
+    m_inkLevel = createVersoStairsLevel();
+    m_animate = animate;
+    m_backdrop->prime();
+    if (animate)
+        m_sound.enableAudio(QCoreApplication::applicationDirPath());
+    resetInkPrototype();
+}
+
+void GameController::startVersoFinale(bool animate)
+{
+    m_inkPrototype = false;
+    m_inkTutorial = false;
+    m_versoMode = true;
+    m_pendingVersoFlip = false;
+    m_pendingInteract = false;
+    m_inkLevel = createVersoFinaleLevel();
+    m_animate = animate;
+    m_backdrop->prime();
+    if (animate)
+        m_sound.enableAudio(QCoreApplication::applicationDirPath());
+    resetInkPrototype();
+}
+
+void GameController::requestVersoFlip()
+{
+    if (m_screen == AppScreen::Playing && m_world.level().verso && !(m_journal && m_journal->isVisible()))
+        m_pendingVersoFlip = true;
+}
+
+void GameController::resetInkPrototype()
+{
+    if (isStandalone())
+        loadStage(m_inkLevel);
 }
 
 void GameController::toggleMute()
@@ -324,6 +401,10 @@ void GameController::showTitle(AppScreen screen)
 
 void GameController::showHome()
 {
+    if (isStandalone()) {
+        requestQuit();
+        return;
+    }
     if (m_screen == AppScreen::Playing) {
         m_keys.clear();
         m_jump = false;
@@ -389,16 +470,36 @@ void GameController::showPlaying()
 
 void GameController::selectStage(int stage)
 {
-    if (stage < 0 || stage >= m_levels.stages.size())
+    if (isStandalone() || stage < 0 || stage >= m_levels.stages.size())
         return;
+    m_stage = stage;
+    if (const auto tutorial = createStageTutorial(stage))
+        loadStage(*tutorial);
+    else
+        loadStage(m_levels.stages[stage]);
+}
+
+void GameController::reloadStage()
+{
+    if (isStandalone())
+        resetInkPrototype();
+    else if (isStageTutorial())
+        selectStage(m_stage);
+    else
+        loadStage(m_levels.stages[m_stage]);
+}
+
+void GameController::loadStage(const LevelData &level)
+{
     stopClock();
     ++m_sceneGeneration;
-    m_stage = stage;
     m_turnPage = 0;
-    m_nextStagePending = m_journalPending = m_configurePapers = false;
+    m_nextStagePending = m_tutorialDonePending = m_journalPending = m_configurePapers = false;
+    m_pendingLensRelease = false;
+    m_pendingVersoFlip = false;
+    m_pendingInteract = false;
     m_keys.clear();
     m_jump = false;
-    const auto &level = m_levels.stages[stage];
     m_requested = placeLevel(level, m_virtualWorkSize);
     m_world.start(level, m_requested);
     m_vfx.resetForStage(m_world, m_animate);
@@ -415,6 +516,16 @@ void GameController::cornerActivated(CornerAction action)
 {
     if (m_screen != AppScreen::Playing || (m_journal && m_journal->isVisible()))
         return;
+    if (isStandalone()) {
+        switch (action) {
+        case CornerAction::Reset: resetInkPrototype(); break;
+        case CornerAction::Backdrop: toggleBackdrop(); break;
+        case CornerAction::Mute: toggleMute(); break;
+        case CornerAction::Quit: requestQuit(); break;
+        default: break;
+        }
+        return;
+    }
     switch (action) {
     case CornerAction::Home: showHome(); break;
     case CornerAction::Stage1:
@@ -423,9 +534,11 @@ void GameController::cornerActivated(CornerAction action)
     case CornerAction::Stage4:
     case CornerAction::Stage5:
     case CornerAction::Stage6:
+    case CornerAction::Stage7:
+    case CornerAction::Stage8:
         selectStage(static_cast<int>(action) - static_cast<int>(CornerAction::Stage1));
         break;
-    case CornerAction::Reset: selectStage(m_stage); break;
+    case CornerAction::Reset: reloadStage(); break;
     case CornerAction::Backdrop: toggleBackdrop(); break;
     case CornerAction::Mute: toggleMute(); break;
     case CornerAction::Quit: requestQuit(); break;
@@ -474,7 +587,16 @@ void GameController::requestPaper(Sheet sheet, PaperState target, bool translati
 {
     if (m_screen != AppScreen::Playing || (m_journal && m_journal->isVisible()))
         return;
+    if (translation && m_world.level().paper(sheet).fixed)
+        return;
+    const auto &liftLatch = m_world.level().westLiftLatch;
+    if (!translation && sheet == Sheet::West && !liftLatch.isEmpty()
+        && target.cropRect.bottom() < m_requested[sheetIndex(sheet)].cropRect.bottom()
+        && !m_world.pressed(liftLatch))
+        return;
     if (translation) {
+        if (m_world.level().horizontalPaperTravel && !isLens(sheet))
+            target.worldOrigin.setY(m_requested[sheetIndex(sheet)].worldOrigin.y());
         const auto rect = target.worldRect();
         const QPointF clamped(qBound(0.0, rect.x(), qMax(0.0, m_virtualWorkSize.width() - rect.width())),
                               qBound(0.0, rect.y(), qMax(0.0, m_virtualWorkSize.height() - rect.height())));
@@ -484,29 +606,151 @@ void GameController::requestPaper(Sheet sheet, PaperState target, bool translati
     m_requested[index] = target;
     if (translation && !isLens(sheet)) {
         QPointF snap;
-        qreal closestX = magnetRange + 1;
-        qreal closestY = magnetRange + 1;
+        const auto &level = m_world.level();
         const QRectF rect = target.worldRect();
-        for (const auto &seam : findSeams(m_world.level(), m_requested, magnetRange)) {
-            if (!seam.involves(sheet))
-                continue;
-            const auto neighbor = m_requested[sheetIndex(seam.other(sheet))].worldRect();
-            const bool first = sheet == seam.first;
-            const qreal gap = seam.vertical
-                ? (first ? neighbor.top() - rect.bottom() : neighbor.bottom() - rect.top())
-                : (first ? neighbor.left() - rect.right() : neighbor.right() - rect.left());
-            if (seam.vertical && qAbs(gap) < closestY && rect.top() + gap >= 0
-                && rect.bottom() + gap <= m_virtualWorkSize.height()) {
-                closestY = qAbs(gap);
-                snap.setY(gap);
-            } else if (!seam.vertical && qAbs(gap) < closestX && rect.left() + gap >= 0
-                       && rect.right() + gap <= m_virtualWorkSize.width()) {
-                closestX = qAbs(gap);
-                snap.setX(gap);
+        const auto &sheetPaper = level.paper(sheet);
+        if (!sheetPaper.ports.isEmpty()) {
+            constexpr qreal portAlignHoriz = 8.0;
+            constexpr qreal portAlignVert = 14.0;
+            constexpr qreal portMinOverlap = playerSize + 4.0;
+            struct SnapCandidate {
+                QPointF delta;
+                int openCount = 0;
+                qreal cost = 1e9;
+                bool aligned = false;
+            };
+            std::optional<SnapCandidate> best;
+            const auto consider = [&](const SnapCandidate &cand) {
+                if (cand.openCount <= 0)
+                    return;
+                const QRectF moved = rect.translated(cand.delta);
+                if (moved.left() < -0.01 || moved.right() > m_virtualWorkSize.width() + 0.01
+                    || moved.top() < -0.01 || moved.bottom() > m_virtualWorkSize.height() + 0.01)
+                    return;
+                if (!best
+                    || (cand.aligned != best->aligned ? cand.aligned
+                        : (cand.aligned && cand.openCount != best->openCount ? cand.openCount > best->openCount
+                           : cand.cost < best->cost)))
+                    best = cand;
+            };
+            const auto collectIntervals = [&](Sheet s, Qt::Edge edge, QPointF extraOffset) {
+                auto layout = m_requested;
+                layout[sheetIndex(s)].worldOrigin += extraOffset;
+                return worldEdgePorts(level, layout, s, edge);
+            };
+            const auto countOpen = [](const QList<EdgePort> &a, const QList<EdgePort> &b) {
+                int count = 0;
+                for (const auto &left : a) {
+                    for (const auto &right : b) {
+                        if (left.profile == right.profile
+                            && qMin(left.end, right.end) - qMax(left.start, right.start) >= portMinOverlap)
+                            ++count;
+                    }
+                }
+                return count;
+            };
+            for (Sheet other : playableSheets) {
+                if (other == sheet || !level.paper(other).enabled())
+                    continue;
+                const QRectF neighbor = m_requested[sheetIndex(other)].worldRect();
+                if (neighbor.isEmpty())
+                    continue;
+                for (const bool sheetFirst : {true, false}) {
+                    const Qt::Edge sEdge = sheetFirst ? Qt::RightEdge : Qt::LeftEdge;
+                    const Qt::Edge oEdge = sheetFirst ? Qt::LeftEdge : Qt::RightEdge;
+                    const qreal gapX = sheetFirst ? neighbor.left() - rect.right() : neighbor.right() - rect.left();
+                    if (qAbs(gapX) <= magnetRange) {
+                        const auto sInts0 = collectIntervals(sheet, sEdge, QPointF(gapX, 0));
+                        const auto oInts = collectIntervals(other, oEdge, {});
+                        if (!sInts0.isEmpty() && !oInts.isEmpty()) {
+                            consider({QPointF(gapX, 0), countOpen(sInts0, oInts), qAbs(gapX), false});
+                            for (const auto &source : sInts0) {
+                                for (const auto &otherPort : oInts) {
+                                    const qreal dy = otherPort.end - source.end;
+                                    if (source.profile == otherPort.profile && qAbs(dy) <= portAlignHoriz) {
+                                        const auto sInts = collectIntervals(sheet, sEdge, QPointF(gapX, dy));
+                                        consider({QPointF(gapX, dy), countOpen(sInts, oInts),
+                                                  qAbs(gapX) + qAbs(dy), true});
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for (const bool sheetFirst : {true, false}) {
+                    const Qt::Edge sEdge = sheetFirst ? Qt::BottomEdge : Qt::TopEdge;
+                    const Qt::Edge oEdge = sheetFirst ? Qt::TopEdge : Qt::BottomEdge;
+                    const qreal gapY = sheetFirst ? neighbor.top() - rect.bottom() : neighbor.bottom() - rect.top();
+                    if (qAbs(gapY) <= magnetRange) {
+                        const auto sInts0 = collectIntervals(sheet, sEdge, QPointF(0, gapY));
+                        const auto oInts = collectIntervals(other, oEdge, {});
+                        if (!sInts0.isEmpty() && !oInts.isEmpty()) {
+                            consider({QPointF(0, gapY), countOpen(sInts0, oInts), qAbs(gapY), false});
+                            for (const auto &source : sInts0) {
+                                for (const auto &otherPort : oInts) {
+                                    const qreal dx = otherPort.start - source.start;
+                                    if (source.profile == otherPort.profile && qAbs(dx) <= portAlignVert) {
+                                        const auto sInts = collectIntervals(sheet, sEdge, QPointF(dx, gapY));
+                                        consider({QPointF(dx, gapY), countOpen(sInts, oInts),
+                                                  qAbs(dx) + qAbs(gapY), true});
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (best)
+                snap = best->delta;
+        } else {
+            qreal closestX = magnetRange + 1;
+            qreal closestY = magnetRange + 1;
+            for (const auto &seam : findSeams(level, m_requested, magnetRange)) {
+                if (!seam.involves(sheet))
+                    continue;
+                const auto neighbor = m_requested[sheetIndex(seam.other(sheet))].worldRect();
+                const bool first = sheet == seam.first;
+                const qreal gap = seam.vertical
+                    ? (first ? neighbor.top() - rect.bottom() : neighbor.bottom() - rect.top())
+                    : (first ? neighbor.left() - rect.right() : neighbor.right() - rect.left());
+                if (seam.vertical && qAbs(gap) < closestY && rect.top() + gap >= 0
+                    && rect.bottom() + gap <= m_virtualWorkSize.height()) {
+                    closestY = qAbs(gap);
+                    snap.setY(gap);
+                } else if (!seam.vertical && qAbs(gap) < closestX && rect.left() + gap >= 0
+                           && rect.right() + gap <= m_virtualWorkSize.width()) {
+                    closestX = qAbs(gap);
+                    snap.setX(gap);
+                }
             }
         }
         m_requested[index].worldOrigin += snap;
+        if (snap.x() == 0.0 && m_world.level().verso) {
+            const auto &verso = *m_world.level().verso;
+            if (sheet == verso.leafSheet || sheet == verso.creaseSheet) {
+                const QRectF leaf = m_requested[sheetIndex(verso.leafSheet)].worldRect();
+                const QRectF crease = m_requested[sheetIndex(verso.creaseSheet)].worldRect();
+                const qreal overlap = qMin(leaf.bottom(), crease.bottom()) - qMax(leaf.top(), crease.top());
+                if (overlap >= verso.minOverlap) {
+                    const qreal gap = verso.creaseEdge == Qt::LeftEdge
+                        ? (crease.left() - leaf.right())
+                        : (crease.right() - leaf.left());
+                    const qreal delta = (sheet == verso.leafSheet) ? gap : -gap;
+                    const QRectF moved = m_requested[index].worldRect();
+                    if (qAbs(delta) <= magnetRange && moved.left() + delta >= 0
+                        && moved.right() + delta <= m_virtualWorkSize.width()) {
+                        m_requested[index].worldOrigin.rx() += delta;
+                    }
+                }
+            }
+        }
     }
+}
+
+void GameController::onPaperReleased(Sheet sheet)
+{
+    if (m_world.level().inkPuzzle && isLens(sheet) && m_screen == AppScreen::Playing)
+        m_pendingLensRelease = true;
 }
 
 void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
@@ -518,12 +762,20 @@ void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
         return;
     }
     m_keys.insert(key);
-    if (key >= Qt::Key_1 && key <= Qt::Key_6) {
-        playUiClick();
-        selectStage(key - Qt::Key_1);
+    if (key >= Qt::Key_1 && key <= Qt::Key_8) {
+        if (!isStandalone()) {
+            playUiClick();
+            selectStage(key - Qt::Key_1);
+        }
     } else if (key == Qt::Key_R) {
         playUiClick();
-        selectStage(m_stage);
+        reloadStage();
+    } else if (key == Qt::Key_F) {
+        if (m_world.level().verso)
+            m_pendingVersoFlip = true;
+    } else if (key == Qt::Key_E) {
+        if (m_world.level().linkage)
+            m_pendingInteract = true;
     } else if (key == Qt::Key_M) {
         toggleMute();
         playUiClick();
@@ -532,7 +784,17 @@ void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
         playUiClick();
     } else if (key == Qt::Key_Escape) {
         playUiClick();
-        showHome();
+        if (isStandalone())
+            requestQuit();
+        else
+            showHome();
+    } else if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        if (m_inkPrototype && m_inkTutorial && m_world.completed()) {
+            playUiClick();
+            m_inkTutorial = false;
+            m_inkLevel = createBorrowStepLevel();
+            resetInkPrototype();
+        }
     } else if (key == Qt::Key_Space || key == Qt::Key_Up || key == Qt::Key_W) {
         m_jump = true;
     }
@@ -569,7 +831,7 @@ void GameController::advanceElapsed(qint64 nanos)
         m_beforeFrame();
     bool hasFrame = false;
     while (m_stepUnits >= stepUnits && scene == m_sceneGeneration && m_screen == AppScreen::Playing
-           && !m_nextStagePending && !m_journalPending) {
+           && !m_nextStagePending && !m_tutorialDonePending && !m_journalPending) {
         m_stepUnits -= stepUnits;
         if (m_beforeStep)
             m_beforeStep();
@@ -641,10 +903,19 @@ StepEvents GameController::simulateStep()
             if (m_world.pressed(btn.id))
                 oldPressed.insert(btn.id);
 
-    const auto events = m_world.step(m_requested, {direction, std::exchange(m_jump, false)});
+    const auto events = m_world.step(m_requested,
+        {direction, std::exchange(m_jump, false), std::exchange(m_pendingLensRelease, false),
+         std::exchange(m_pendingVersoFlip, false), std::exchange(m_pendingInteract, false)});
     if (events.reset != ResetReason::None) {
         m_requested = m_world.layout();
         m_configurePapers = true;
+    } else if (events.versoAction == VersoAction::Flipped && m_world.level().verso) {
+        const auto &spec = *m_world.level().verso;
+        window(spec.leafSheet).invalidatePage();
+        window(spec.creaseSheet).invalidatePage();
+        window(Sheet::West).invalidatePage();
+        if (m_world.level().paper(Sheet::North).enabled())
+            window(Sheet::North).invalidatePage();
     }
 
     const auto vfxSig = m_vfx.observe(m_world, events, oldSeams, oldLayout,
@@ -658,6 +929,19 @@ StepEvents GameController::simulateStep()
         } else {
             if (events.completed)
                 m_sound.play(SoundEngine::Cue::Finish, pan);
+            if (events.inkAction == InkAction::Captured)
+                m_sound.play(SoundEngine::Cue::PaperPickup, stereoPan(m_world.inkTemplateWorldRect().center().x()));
+            else if (events.inkAction == InkAction::Stamped)
+                m_sound.play(SoundEngine::Cue::Stitch, stereoPan(m_world.inkTargetWorldRect().center().x()));
+            else if (events.inkAction == InkAction::BlockedByBody)
+                m_sound.play(SoundEngine::Cue::ButtonUp, stereoPan(m_world.inkTargetWorldRect().center().x()));
+            if (events.versoAction == VersoAction::Flipped)
+                m_sound.play(SoundEngine::Cue::Stitch, stereoPan(m_world.versoClipWorldRect().center().x()));
+            else if (events.versoAction == VersoAction::BlockedByBody
+                     || events.versoAction == VersoAction::NotAligned)
+                m_sound.play(SoundEngine::Cue::ButtonUp, stereoPan(m_world.versoClipWorldRect().center().x()));
+            if (events.linkageToggled)
+                m_sound.play(SoundEngine::Cue::Stitch, stereoPan(m_world.linkageLeverWorldPos().x()));
             if (vfxSig.buttonPressed)
                 m_sound.play(SoundEngine::Cue::ButtonDown, pan);
             else if (vfxSig.buttonReleased)
@@ -677,7 +961,9 @@ StepEvents GameController::simulateStep()
         }
     }
 
-    if (events.completed) {
+    if (events.completed && isStageTutorial()) {
+        m_tutorialDonePending = true;
+    } else if (events.completed && !isStandalone()) {
         m_finishedStages.insert(m_stage);
         if (m_stage + 1 == m_levels.stages.size())
             m_journalPending = true;
@@ -689,6 +975,10 @@ StepEvents GameController::simulateStep()
 
 void GameController::presentFrame()
 {
+    if (std::exchange(m_tutorialDonePending, false)) {
+        loadStage(m_levels.stages[m_stage]);
+        return;
+    }
     if (std::exchange(m_nextStagePending, false)) {
         selectStage(m_stage + 1);
         return;

@@ -73,6 +73,8 @@ private:
         Sheet first;
         Sheet second;
         bool vertical;
+        qreal start;
+        qreal end;
         qreal flash;
     };
 

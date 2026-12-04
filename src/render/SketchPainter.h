@@ -29,6 +29,7 @@ struct PaperPaintState {
     QRegion movingInk;
     QRegion laserInk;
     int inkPhase = -1;
+    bool versoFlipped = false;
 };
 
 namespace PaperCopy {
@@ -60,7 +61,8 @@ public:
                       std::optional<CornerAction> hoverAction = std::nullopt,
                       bool muted = false,
                       bool backdropOn = false, RenderCache *cache = nullptr, qreal rasterScale = 0,
-                      const QRegion &dirty = {}, bool isolatedLens = false);
+                      const QRegion &dirty = {}, bool isolatedLens = false, bool hoverClip = false);
+    static QRectF versoClipRect(Sheet sheet, const QRectF &content, const WorldSimulation &world);
     static QRegion animatedPaper(const QTransform &toWidget, Sheet sheet, const QRectF &content,
                                  const WorldSimulation &world, const SketchVfx &vfx, PaperPaintState &previous);
     static bool supportsInterface();
