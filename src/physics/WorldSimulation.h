@@ -7,7 +7,15 @@
 QList<OpenSeam> findSeams(const LevelData &level, const LevelLayout &layout, qreal maximumGap = seamGap);
 QRectF resizeCrop(const QRectF &crop, const PaperSize &paper, Qt::Edges edges, QPointF delta);
 
-enum class ResetReason { None, Spikes, Crush, BrokenSeam, ClosingGate };
+enum class ResetReason { None, Spikes, Crush, BrokenSeam, ClosingGate, Laser };
+
+struct LaserSegment {
+    Sheet sheet;
+    QPointF start;
+    QPointF end;
+    bool lethal;
+    bool hitReceiver;
+};
 
 struct BodyState {
     QRectF body;
@@ -41,6 +49,7 @@ public:
     const PaperState &paper(Sheet sheet) const { return m_layout[sheetIndex(sheet)]; }
     QRectF window(Sheet sheet) const { return paper(sheet).worldRect(); }
     const QList<OpenSeam> &seams() const { return m_seams; }
+    const QList<LaserSegment> &laserSegments() const { return m_laserSegments; }
     bool occupies(const BodyState &body, Sheet sheet) const;
     bool pressed(const QString &id) const { return m_pressed.contains(id); }
     bool completed() const { return m_completed; }
@@ -57,9 +66,10 @@ private:
     bool carryEdge(qsizetype index, bool horizontal);
     qreal moveAxis(qsizetype index, qreal distance, bool horizontal, int pushes = 0);
     void transfer(BodyState &body, StepEvents &events);
+    QSet<QString> traceLasers(const QSet<QString> &openGates);
     bool updateButtons(StepEvents &events);
     ResetReason sweepWindows(const LevelLayout &target, StepEvents &events);
-    bool testHazards() const;
+    ResetReason testHazards(bool checkLasers = true) const;
     StepEvents reset(StepEvents events, ResetReason reason);
 
     LevelData m_level;
@@ -67,6 +77,7 @@ private:
     LevelLayout m_layout;
     QList<OpenSeam> m_seams;
     QList<BodyState> m_bodies;
+    QList<LaserSegment> m_laserSegments;
     QSet<QString> m_pressed;
     bool m_completed = false;
     int m_facing = 1;

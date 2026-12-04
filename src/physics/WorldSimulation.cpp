@@ -327,6 +327,92 @@ void WorldSimulation::transfer(BodyState &body, StepEvents &events)
     }
 }
 
+QSet<QString> WorldSimulation::traceLasers(const QSet<QString> &openGates)
+{
+    QSet<QString> powered;
+    m_laserSegments.clear();
+    for (Sheet source : playableSheets) {
+        const QPointF sourceOrigin = paper(source).worldOrigin;
+        for (const auto &emitter : m_level.page(source).lasers) {
+            if (visibleSpike(emitter.nozzle().translated(sourceOrigin), window(source)).isEmpty())
+                continue;
+            const bool horizontal = emitter.dir.x() != 0;
+            const qreal sign = horizontal ? emitter.dir.x() : emitter.dir.y();
+            const QPointF origin = emitter.pos + sourceOrigin;
+            const qreal across = horizontal ? origin.y() : origin.x();
+            const auto limits = [&](const QRectF &rect) {
+                const qreal low = horizontal ? rect.left() : rect.top();
+                const qreal high = horizontal ? rect.right() : rect.bottom();
+                return sign > 0 ? std::pair{low, high} : std::pair{-high, -low};
+            };
+            const auto onRay = [&](const QRectF &rect) {
+                return !rect.isEmpty() && (horizontal ? across >= rect.top() && across < rect.bottom()
+                                                       : across >= rect.left() && across < rect.right());
+            };
+            const auto pointAt = [&](qreal along) {
+                return horizontal ? QPointF(sign * along, across) : QPointF(across, sign * along);
+            };
+
+            Sheet sheet = source;
+            qreal start = sign * (horizontal ? origin.x() : origin.y());
+            constexpr int maxHops = 4;
+            for (int hop = 0; hop <= maxHops; ++hop) {
+                const QRectF area = window(sheet);
+                if (!onRay(area))
+                    break;
+                const auto [entry, boundary] = limits(area);
+                start = qMax(start, entry);
+                if (start >= boundary)
+                    break;
+
+                qreal end = boundary;
+                const LaserReceiver *hit = nullptr;
+                const auto block = [&](const QRectF &rect, const LaserReceiver *receiver = nullptr) {
+                    if (!onRay(rect))
+                        return;
+                    const auto [near, far] = limits(rect);
+                    const qreal contact = qMax(near, start);
+                    if (far > start && contact < end) {
+                        end = contact;
+                        hit = receiver;
+                    }
+                };
+                const auto &page = m_level.page(sheet);
+                const QPointF offset = paper(sheet).worldOrigin;
+                for (const auto &platform : page.platforms)
+                    block(platform.translated(offset).intersected(area));
+                for (const auto &gate : page.gates) {
+                    if (!openGates.contains(gate.buttonId))
+                        block(gate.rect.translated(offset).intersected(area));
+                }
+                for (qsizetype index = 0; index < crateCount(); ++index) {
+                    if (occupies(crate(index), sheet))
+                        block(crate(index).body.intersected(area));
+                }
+                for (const auto &receiver : page.receivers)
+                    block(visibleSpike(receiver.rect.translated(offset), area), &receiver);
+
+                if (hit)
+                    powered.insert(hit->id);
+                if (end > start || hit)
+                    m_laserSegments.append({sheet, pointAt(start), pointAt(end), emitter.lethal, hit != nullptr});
+                if (end < boundary || hop == maxHops)
+                    break;
+                const auto seam = std::find_if(m_seams.cbegin(), m_seams.cend(), [&](const OpenSeam &candidate) {
+                    return candidate.vertical != horizontal
+                        && (sign > 0 ? candidate.first : candidate.second) == sheet
+                        && across > candidate.start && across < candidate.end;
+                });
+                if (seam == m_seams.cend())
+                    break;
+                sheet = seam->other(sheet);
+                start = limits(window(sheet)).first;
+            }
+        }
+    }
+    return powered;
+}
+
 bool WorldSimulation::updateButtons(StepEvents &events)
 {
     QSet<QString> down;
@@ -338,6 +424,14 @@ bool WorldSimulation::updateButtons(StepEvents &events)
                     down.insert(button.id);
             }
         }
+    }
+    // Begin with physical buttons so a receiver cannot hold open a gate blocking its own beam.
+    // Opening gates can only expose more receivers, so cascades settle in this step.
+    while (true) {
+        const auto powered = traceLasers(down);
+        if ((powered - down).isEmpty())
+            break;
+        down.unite(powered);
     }
     const auto released = m_pressed - down;
     events.buttonChanged |= m_pressed != down;
@@ -435,23 +529,39 @@ ResetReason WorldSimulation::sweepWindows(const LevelLayout &target, StepEvents 
                 return ResetReason::Crush;
             transfer(body, events);
         }
-        if (testHazards())
-            return ResetReason::Spikes;
+        if (const auto reason = testHazards(false); reason != ResetReason::None)
+            return reason;
         if (!updateButtons(events))
             return ResetReason::ClosingGate;
+        if (const auto reason = testHazards(); reason != ResetReason::None)
+            return reason;
     }
     return ResetReason::None;
 }
 
-bool WorldSimulation::testHazards() const
+ResetReason WorldSimulation::testHazards(bool checkLasers) const
 {
     for (const auto &body : m_bodies) {
         for (const auto &spike : obstacles(body, true)) {
             if (intersects(body.body, spike))
-                return true;
+                return ResetReason::Spikes;
         }
     }
-    return false;
+    if (checkLasers) {
+        const QRectF hitbox = player().body.adjusted(2, 2, -2, -2);
+        for (const auto &segment : m_laserSegments) {
+            if (!segment.lethal || !occupies(player(), segment.sheet))
+                continue;
+            const QRectF beam = QRectF(segment.start, segment.end).normalized();
+            if (beam.width() > 0 && beam.top() > hitbox.top() && beam.top() < hitbox.bottom()
+                && overlap(beam.left(), beam.right(), hitbox.left(), hitbox.right()))
+                return ResetReason::Laser;
+            if (beam.height() > 0 && beam.left() > hitbox.left() && beam.left() < hitbox.right()
+                && overlap(beam.top(), beam.bottom(), hitbox.top(), hitbox.bottom()))
+                return ResetReason::Laser;
+        }
+    }
+    return ResetReason::None;
 }
 
 StepEvents WorldSimulation::reset(StepEvents events, ResetReason reason)
@@ -501,8 +611,8 @@ StepEvents WorldSimulation::step(const LevelLayout &layout, MoveInput input)
     }
     for (auto &body : m_bodies)
         transfer(body, events);
-    if (testHazards())
-        return reset(events, ResetReason::Spikes);
+    if (const auto reason = testHazards(false); reason != ResetReason::None)
+        return reset(events, reason);
 
     // Move crates first so a crate falling away also releases the player standing on it.
     for (qsizetype index = m_bodies.size() - 1; index >= 0; --index) {
@@ -516,10 +626,12 @@ StepEvents WorldSimulation::step(const LevelLayout &layout, MoveInput input)
             body.velocityY = 0;
         transfer(body, events);
     }
-    if (testHazards())
-        return reset(events, ResetReason::Spikes);
+    if (const auto reason = testHazards(false); reason != ResetReason::None)
+        return reset(events, reason);
     if (!updateButtons(events))
         return reset(events, ResetReason::ClosingGate);
+    if (const auto reason = testHazards(); reason != ResetReason::None)
+        return reset(events, reason);
 
     events.landed = !wasGrounded && player.onGround;
     m_landing = events.landed ? 0.15 : qMax(0.0, m_landing - stepSeconds);

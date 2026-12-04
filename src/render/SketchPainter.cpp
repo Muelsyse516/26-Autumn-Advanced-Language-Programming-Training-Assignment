@@ -192,20 +192,23 @@ void drawFoldedPlayer(QPainter &p, qreal time, int facing, qreal motionX, bool o
     eraser.lineTo(-13, -9);
     eraser.quadTo(-13, -12, -11, -13);
     p.fillPath(eraser, QColor("#FFFDF7"));
-    p.save();
-    p.setClipPath(eraser);
-    p.setPen(QPen(QColor(110, 91, 73, 66), 0.64, Qt::SolidLine, Qt::RoundCap));
-    for (int i = 0; i < 10; ++i) {
-        const qreal x = -8 + i * 2.8 + qSin(i * 14) * 0.7;
-        p.drawLine(QPointF(x, 13), QPointF(x + 6, 7 - i * 0.63));
+    // Fast pre-clipped pencil corner shading (avoids per-frame QPainterPath clip mask).
+    p.setPen(QPen(QColor(110, 91, 73, 66), 0.68, Qt::SolidLine, Qt::RoundCap));
+    for (int i = 0; i < 6; ++i) {
+        const qreal x = -8.0 + i * 3.2;
+        const qreal len = qMin(5.0, 11.5 - x);
+        p.drawLine(QPointF(x, 12.0), QPointF(x + len, 12.0 - len * 0.82));
     }
-    p.restore();
-    Pencil::stroke(p, eraser.toSubpathPolygons().first(), time, 192, Pencil::graphite, false);
+    const qreal j = (Pencil::boilFrame(time) & 1) ? 0.35 : -0.35;
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(Pencil::graphite, 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(eraser);
+    p.setPen(QPen(QColor(68, 54, 40, 82), 0.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(eraser.translated(j, -j * 0.7));
     const QPolygonF fold{{7, -13}, {6, -6}, {13, -7}};
     p.setBrush(QColor("#E9DFCE"));
-    p.setPen(Qt::NoPen);
+    p.setPen(QPen(QColor(72, 57, 40, 165), 1.05, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawPolygon(fold);
-    Pencil::stroke(p, fold, time, 44, QColor(72, 57, 40, 145), false);
 
     // Expressive eyes, blush & mouth!
     const qreal look = facing * 1.55;
@@ -355,17 +358,147 @@ void drawPageTurn(QPainter &p, const QRectF &local, qreal progress)
     p.restore();
 }
 
+QPainterPath arrowHead(const QPointF &tip, const QPointF &wing1, const QPointF &wing2)
+{
+    QPainterPath path(wing1);
+    path.quadTo((wing1 + tip) / 2 + QPointF(0.7, 0.4), tip);
+    path.quadTo((tip + wing2) / 2 + QPointF(-0.5, 0.4), wing2);
+    return path;
+}
+
+QPainterPath graphiteInk(const QPainterPath &line, qreal width, bool dashed = false)
+{
+    QPainterPathStroker stroke;
+    stroke.setWidth(width);
+    stroke.setCapStyle(Qt::RoundCap);
+    stroke.setJoinStyle(Qt::RoundJoin);
+    if (dashed)
+        stroke.setDashPattern({4.0, 4.0});
+    return stroke.createStroke(line);
+}
+
+void drawTutorialHints(QPainter &p, Sheet sheet, const QRectF &content,
+                       const WorldSimulation &world, const SketchVfx &vfx)
+{
+    if (world.level().number != 1 || !vfx.hasActiveTutorial())
+        return;
+    const qreal time = world.time();
+    const qreal pulse = 0.5 + 0.5 * qSin(time * 4.2);
+    const QPointF offset = world.paper(sheet).worldOrigin - content.topLeft();
+    const QSizeF sz = content.size();
+
+    if (sheet == Sheet::West) {
+        const qreal a0 = vfx.tutorialAlpha(0);
+        if (a0 > 0.01) {
+            p.save();
+            p.setOpacity(a0 * 0.78);
+            const auto drawKey = [&](const QRectF &r, QStringView label, qreal fontSize = 11.5) {
+                p.setPen(QPen(QColor(86, 68, 52, 185), 1.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(QColor(252, 248, 238, 190));
+                p.drawRoundedRect(r, 4.0, 4.0);
+                letter(p, label, fontSize, r.adjusted(2, 2, -2, -2), QColor(74, 58, 44, 225), Qt::AlignCenter);
+            };
+            const QPointF base = offset + QPointF(14.0, 124.0);
+            drawKey(QRectF(base.x() + 26, base.y(), 22, 20), u"W");
+            drawKey(QRectF(base.x(), base.y() + 24, 22, 20), u"A");
+            drawKey(QRectF(base.x() + 26, base.y() + 24, 22, 20), u"S");
+            drawKey(QRectF(base.x() + 52, base.y() + 24, 22, 20), u"D");
+            drawKey(QRectF(base.x() + 82, base.y() + 24 - pulse * 2.0, 46, 20), u"空格", 11.0);
+            p.setPen(QPen(QColor(112, 88, 66, 145), 1.0, Qt::DashLine, Qt::RoundCap));
+            p.setBrush(Qt::NoBrush);
+            QPainterPath arc(QPointF(base.x() + 86, base.y() + 18));
+            arc.quadTo(base.x() + 105, base.y() + 4 - pulse * 2.0, base.x() + 124, base.y() + 18);
+            p.drawPath(arc);
+            p.restore();
+        }
+        const qreal a1 = vfx.tutorialAlpha(1);
+        if (a1 > 0.01) {
+            p.save();
+            p.setOpacity(a1 * (0.72 + 0.24 * pulse));
+            const qreal cx = 252.0;
+            const qreal by = sz.height() - 8.0;
+            const qreal liftY = by - 26.0 - pulse * 6.0;
+            p.setPen(QPen(QColor(186, 68, 54, 220), 1.65, Qt::DashLine, Qt::RoundCap));
+            p.drawLine(QPointF(cx, by), QPointF(cx, liftY));
+            p.setPen(QPen(QColor(186, 68, 54, 235), 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPolygonF head{{cx - 6.5, liftY + 7.5}, {cx, liftY - 2.0}, {cx + 6.5, liftY + 7.5}};
+            p.drawPolyline(head);
+            p.setPen(QPen(QColor(186, 68, 54, 155), 1.35, Qt::DashLine, Qt::RoundCap));
+            p.drawLine(QPointF(cx - 28, by + 3.5), QPointF(cx + 28, by + 3.5));
+            const QRectF tag(cx - 44.0, by - 54.0, 88.0, 18.0);
+            p.setPen(QPen(QColor(186, 68, 54, 130), 0.85));
+            p.setBrush(QColor(252, 246, 236, 215));
+            p.drawRoundedRect(tag, 4.0, 4.0);
+            letter(p, u"拖动底边", 12.0, tag.adjusted(4, 1, -4, -1), QColor(172, 58, 46, 235), Qt::AlignCenter);
+            p.restore();
+        }
+        const qreal a2 = vfx.tutorialAlpha(2);
+        if (a2 > 0.01) {
+            p.save();
+            p.setOpacity(a2 * (0.72 + 0.24 * pulse));
+            const qreal rx = sz.width() - 8.0;
+            const qreal cy = offset.y() + 74.0;
+            const qreal tipX = rx - 34.0 - pulse * 7.0;
+            p.setPen(QPen(QColor(186, 68, 54, 220), 1.65, Qt::DashLine, Qt::RoundCap));
+            p.drawLine(QPointF(rx, cy), QPointF(tipX, cy));
+            p.setPen(QPen(QColor(186, 68, 54, 235), 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPolygonF head{{tipX + 7.5, cy - 6.5}, {tipX - 2.0, cy}, {tipX + 7.5, cy + 6.5}};
+            p.drawPolyline(head);
+            p.setPen(QPen(QColor(186, 68, 54, 155), 1.35, Qt::DashLine, Qt::RoundCap));
+            p.drawLine(QPointF(rx + 3.5, cy - 18), QPointF(rx + 3.5, cy + 18));
+            const QRectF tag(sz.width() - 108.0, offset.y() + 114.0, 98.0, 18.0);
+            p.setPen(QPen(QColor(186, 68, 54, 130), 0.85));
+            p.setBrush(QColor(252, 246, 236, 215));
+            p.drawRoundedRect(tag, 4.0, 4.0);
+            letter(p, u"拖动右边拨箱", 11.5, tag.adjusted(4, 1, -4, -1), QColor(172, 58, 46, 235), Qt::AlignCenter);
+            p.restore();
+        }
+        const qreal a3 = vfx.tutorialAlpha(3);
+        if (a3 > 0.01) {
+            p.save();
+            p.setOpacity(a3 * (0.72 + 0.24 * pulse));
+            const qreal rx = sz.width() - 8.0;
+            const qreal cy = offset.y() + 152.0;
+            const qreal tipX = rx - 4.0 + pulse * 4.0;
+            p.setPen(QPen(Pencil::mint, 1.7, Qt::DashLine, Qt::RoundCap));
+            p.drawLine(QPointF(rx - 30.0, cy), QPointF(tipX, cy));
+            p.setPen(QPen(Pencil::mint, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPolygonF head{{tipX - 7.0, cy - 6.0}, {tipX + 1.0, cy}, {tipX - 7.0, cy + 6.0}};
+            p.drawPolyline(head);
+            p.restore();
+        }
+    } else if (sheet == Sheet::East) {
+        const qreal a3 = vfx.tutorialAlpha(3);
+        if (a3 > 0.01) {
+            p.save();
+            p.setOpacity(a3 * (0.72 + 0.24 * pulse));
+            const qreal lx = 10.0;
+            const qreal cy = offset.y() + 152.0;
+            const qreal tipX = lx + 4.0 - pulse * 4.0;
+            p.setPen(QPen(Pencil::mint, 1.7, Qt::DashLine, Qt::RoundCap));
+            p.drawLine(QPointF(lx + 34.0, cy), QPointF(tipX, cy));
+            p.setPen(QPen(Pencil::mint, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPolygonF head{{tipX + 7.0, cy - 6.0}, {tipX - 1.0, cy}, {tipX + 7.0, cy + 6.0}};
+            p.drawPolyline(head);
+            const QRectF tag(14.0, offset.y() + 120.0, 102.0, 18.0);
+            p.setPen(QPen(QColor(47, 158, 143, 145), 0.85));
+            p.setBrush(QColor(246, 252, 248, 220));
+            p.drawRoundedRect(tag, 4.0, 4.0);
+            letter(p, u"拖动双窗拼合", 11.5, tag.adjusted(4, 1, -4, -1), QColor(36, 128, 115, 240), Qt::AlignCenter);
+            p.restore();
+        }
+    }
+}
+
 void drawStageBanner(QPainter &p, const QSizeF &size, const WorldSimulation &world, const SketchVfx &vfx,
                      bool cacheLayout)
 {
     const qreal alpha = vfx.bannerAlpha();
     if (alpha <= 0.01)
         return;
-    const QString text = QStringLiteral("%1  %2")
-        .arg(world.level().number, 2, 10, QLatin1Char('0'))
-        .arg(world.level().title.section(QStringLiteral(" · "), 0, 0));
-    const qreal maxW = qMax(96.0, size.width() - 28.0);
-    const qreal bannerW = qMin(maxW, 186.0);
+    const QString text = QStringLiteral("%1").arg(world.level().number, 2, 10, QLatin1Char('0'));
+    const qreal maxW = qMax(72.0, size.width() - 28.0);
+    const qreal bannerW = qMin(maxW, 88.0);
     const qreal bannerH = 28.0;
     const qreal y = 34.0 - vfx.bannerSlide() * 14.0;
     const QRectF ribbon((size.width() - bannerW) * 0.5, y, bannerW, bannerH);
@@ -391,25 +524,6 @@ void drawStageBanner(QPainter &p, const QSizeF &size, const WorldSimulation &wor
                           Pencil::graphite);
     }
     p.restore();
-}
-
-QPainterPath arrowHead(const QPointF &tip, const QPointF &wing1, const QPointF &wing2)
-{
-    QPainterPath path(wing1);
-    path.quadTo((wing1 + tip) / 2 + QPointF(0.7, 0.4), tip);
-    path.quadTo((tip + wing2) / 2 + QPointF(-0.5, 0.4), wing2);
-    return path;
-}
-
-QPainterPath graphiteInk(const QPainterPath &line, qreal width, bool dashed = false)
-{
-    QPainterPathStroker stroke;
-    stroke.setWidth(width);
-    stroke.setCapStyle(Qt::RoundCap);
-    stroke.setJoinStyle(Qt::RoundJoin);
-    if (dashed)
-        stroke.setDashPattern({4.0, 4.0});
-    return stroke.createStroke(line);
 }
 
 void drawLensArrow(QPainter &p)
@@ -569,7 +683,7 @@ void drawWestButtons(QPainter &p, const QSizeF &size, int stage,
     for (const auto action : PaperWindow::cornerActions) {
         const auto button = PaperWindow::cornerButton(size, action);
         const int number = static_cast<int>(action) - static_cast<int>(CornerAction::Stage1) + 1;
-        const bool isCurrent = (action >= CornerAction::Stage1 && action <= CornerAction::Stage8
+        const bool isCurrent = (action >= CornerAction::Stage1 && action <= CornerAction::Stage6
                                 && number == stage);
         const bool isHot = (hoverAction && *hoverAction == action);
         if (isCurrent) {
@@ -604,9 +718,7 @@ void drawWestButtons(QPainter &p, const QSizeF &size, int stage,
 
 void drawWestHeading(QPainter &p, const LevelData &level, const QRectF &heading)
 {
-    QString caption = QStringLiteral("%1").arg(level.number, 2, 10, QLatin1Char('0'));
-    if (heading.width() >= 92)
-        caption += QStringLiteral("  ") + level.title.section(QStringLiteral(" · "), 0, 0);
+    const QString caption = QStringLiteral("%1").arg(level.number, 2, 10, QLatin1Char('0'));
     const auto run = Handwriting::fitCached(caption, 12.5, heading, Qt::AlignLeft | Qt::AlignVCenter);
     const QRectF pill = run.inkBounds.adjusted(-7, -3.5, 6, 3.5).intersected(
         QRectF(4, 4, heading.right() + 2, 24));
@@ -700,11 +812,12 @@ void drawSpikes(QPainter &p, Sheet sheet, const QRectF &content, const WorldSimu
     const QPointF origin = world.paper(sheet).worldOrigin;
     const QRectF visible(QPointF(), content.size());
     for (const auto &spike : page.spikes) {
-        const auto clipped = visibleSpike(spike.rect.translated(origin), content);
+        const QRectF fullWorld = spike.rect.translated(origin);
+        const auto clipped = visibleSpike(fullWorld, content);
         if (clipped.isEmpty())
             continue;
-        const QRectF strip(QPointF(), clipped.size());
-        drawObject(p, cache, visible, dirty, clipped.topLeft() - content.topLeft(), strip,
+        const QRectF strip(QPointF(), fullWorld.size());
+        drawObject(p, cache, visible, dirty, fullWorld.topLeft() - content.topLeft(), strip,
                    {RenderLayer::Spike, 0, Sheet::West, strip.size(), Pencil::boilFrame(world.time()), int(spike.ceiling)},
                    scale, [&](QPainter &target) { Pencil::spikes(target, strip, world.time(), spike.ceiling); });
     }
@@ -831,9 +944,33 @@ void drawTitleBackdropButton(QPainter &p, const QRectF &rect, bool active, bool 
     p.restore();
 }
 
-const QRectF firstStep(32, 170, 61, 26);
-const QRectF middleStep(93, 149, 62, 47);
-const QRectF lastStep(155, 119, 62, 77);
+void drawTitleButtonIcon(QPainter &p, int index, const QPointF &center, bool highlighted)
+{
+    const QColor ink = highlighted ? QColor("#A6392E") : QColor(98, 78, 60, 178);
+    p.save();
+    p.translate(center);
+    p.setPen(QPen(ink, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (index == 0) {
+        // Play triangle
+        const QPolygonF tri{{-3.5, -5.0}, {5.0, 0.0}, {-3.5, 5.0}};
+        p.setBrush(highlighted ? QColor(217, 75, 67, 130) : QColor(126, 98, 72, 48));
+        p.drawPolygon(tri);
+    } else if (index == 1) {
+        // 2x2 mini chapter cards
+        p.setBrush(highlighted ? QColor(217, 75, 67, 45) : Qt::NoBrush);
+        p.drawRoundedRect(QRectF(-5.5, -4.8, 4.4, 3.8), 0.8, 0.8);
+        p.drawRoundedRect(QRectF(1.0, -4.8, 4.4, 3.8), 0.8, 0.8);
+        p.drawRoundedRect(QRectF(-5.5, 0.8, 4.4, 3.8), 0.8, 0.8);
+        p.drawRoundedRect(QRectF(1.0, 0.8, 4.4, 3.8), 0.8, 0.8);
+    } else {
+        // Exit door & arrow
+        p.setBrush(Qt::NoBrush);
+        p.drawPolyline(QPolygonF{{0.5, -5.0}, {-4.8, -5.0}, {-4.8, 5.0}, {0.5, 5.0}});
+        p.drawLine(QPointF(-1.5, 0.0), QPointF(5.2, 0.0));
+        p.drawPolyline(QPolygonF{{2.4, -2.8}, {5.2, 0.0}, {2.4, 2.8}});
+    }
+    p.restore();
+}
 
 void drawDioramaBase(QPainter &p)
 {
@@ -843,128 +980,288 @@ void drawDioramaBase(QPainter &p)
 
     // Subtle card drop shadow on the sketchbook page.
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(68, 54, 40, 26));
+    p.setBrush(QColor(68, 54, 40, 28));
     p.drawRect(scene.translated(2.5, 3.5));
 
+    // Soft blush-white mini drafting-mat backdrop inside the diorama card!
     QLinearGradient wash(scene.topLeft(), scene.bottomRight());
-    wash.setColorAt(0, QColor(255, 251, 238, 196));
-    wash.setColorAt(1, QColor(220, 198, 166, 66));
+    wash.setColorAt(0.0, QColor("#FDF4F6"));
+    wash.setColorAt(1.0, QColor("#F3E2E8"));
     p.fillRect(scene, wash);
-    Pencil::stroke(p, {{0, 0}, {251, 1}, {250, 248}, {-1, 247}, {0, 0}},
-                   0, 567, QColor(83, 64, 46, 152));
 
     p.save();
     p.setClipRect(scene, Qt::IntersectClip);
+    p.setPen(QPen(QColor(196, 160, 174, 42), 0.65));
+    for (qreal x = 24.0; x < scene.width(); x += 24.0)
+        p.drawLine(QPointF(x, 0), QPointF(x, scene.height()));
+    for (qreal y = 24.0; y < scene.height(); y += 24.0)
+        p.drawLine(QPointF(0, y), QPointF(scene.width(), y));
     // Faint blueprint crosshairs.
-    p.setPen(QPen(QColor(132, 108, 85, 72), 0.7, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(10, 23), QPointF(31, 23));
-    p.drawLine(QPointF(20, 13), QPointF(20, 34));
-    p.drawLine(QPointF(215, 222), QPointF(235, 222));
-    p.drawLine(QPointF(225, 211), QPointF(225, 233));
-
-    for (const auto &step : {firstStep, middleStep, lastStep})
-        Pencil::platform(p, step, 0, quint32(step.x()), QColor(94, 72, 52, 196));
+    p.setPen(QPen(QColor(148, 114, 126, 76), 0.7, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(10, 20), QPointF(28, 20));
+    p.drawLine(QPointF(19, 11), QPointF(19, 29));
+    p.drawLine(QPointF(218, 224), QPointF(236, 224));
+    p.drawLine(QPointF(227, 215), QPointF(227, 233));
     p.restore();
+
+    Pencil::stroke(p, {{0, 0}, {251, 1}, {250, 248}, {-1, 247}, {0, 0}},
+                   0, 567, QColor(83, 64, 46, 152));
+    // Two tasteful translucent masking-tape strips pinned to the static cached diorama frame.
+    Pencil::tape(p, QRectF(-10, -7, 36, 13), -26.0, 91u);
+    Pencil::tape(p, QRectF(224, -7, 36, 13), 24.0, 147u);
     p.restore();
 }
 
-void drawDiorama(QPainter &p, qreal time)
+void drawDiorama(QPainter &p, qreal time, qreal pokeAge, int pokeCount)
 {
     p.save();
     p.translate(292, 65);
     p.save();
-    p.setClipRect(QRectF(0, 0, 251, 248), Qt::IntersectClip);
-    Pencil::flag(p, {194, lastStep.top()}, time);
+    p.setClipRect(QRectF(1, 1, 249, 246), Qt::IntersectClip);
 
-    // Lively 4.2-second choreography: crop lifts + hero hops up the steps to celebrate by the flag!
-    const qreal loop = std::fmod(time, 4.2) / 4.2;
-    const qreal lift = (1.0 - qCos(time * 1.85)) * 0.5;
-    const qreal bottom = 211.0 - 40.0 * lift;
+    // Lightweight sketchbook primitives (zero QPainterPathStroker work per 60 Hz frame).
+    const auto miniPlatform = [&](const QRectF &r) {
+        p.fillRect(r, QColor(186, 166, 140, 108));
+        p.setPen(QPen(QColor(118, 92, 68, 92), 0.85, Qt::SolidLine, Qt::RoundCap));
+        const qreal h = r.height();
+        for (qreal d = -h + 5.0; d < r.width(); d += 10.5) {
+            const qreal x0 = qMax(r.left(), r.left() + d);
+            const qreal y0 = r.bottom() - (x0 - (r.left() + d));
+            const qreal x1 = qMin(r.right(), r.left() + d + h);
+            const qreal y1 = r.bottom() - (x1 - (r.left() + d));
+            if (x1 > x0)
+                p.drawLine(QPointF(x0, y0), QPointF(x1, y1));
+        }
+        p.setPen(QPen(QColor(92, 70, 50, 192), 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(r);
+    };
+    const auto miniWindowFrame = [&](const QRectF &r, const QColor &ink) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(ink, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRect(r);
+        QColor ghost = ink;
+        ghost.setAlpha(68);
+        p.setPen(QPen(ghost, 0.85, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRect(r.adjusted(-0.5, 0.4, 0.4, -0.5));
+    };
 
-    // Animated dashed crop frame with subtle mint glow along the rising cut line.
-    QPainterPath movingFrame(QPointF(15, bottom));
-    movingFrame.lineTo(15.6, 41);
-    movingFrame.quadTo(119, 39, 233, 41.5);
-    movingFrame.lineTo(232, bottom - 0.8);
-    movingFrame.quadTo(114, bottom + 2.4, 15, bottom);
-    p.fillPath(graphiteInk(movingFrame, 1.05, true), QColor(104, 83, 65, 168));
-    p.fillPath(graphiteInk(arrowHead({232, bottom - 13}, {228, bottom - 8}, {236, bottom - 8}), 1.15),
-               QColor(172, 63, 51, 188));
-    Pencil::stroke(p, {{103, bottom + 1}, {124, bottom + 0.2}, {145, bottom + 1}},
-                   0, 326, QColor(171, 62, 51, 180), false);
+    // 5.2s dual-window choreography:
+    // 0.00..0.24: Left mini-window bottom edge lifts hero up onto cliff
+    // 0.24..0.46: Right sage mini-window glides left and snaps onto Left with mint seam!
+    // 0.46..0.66: Hero hops joyfully across the glowing mint seam into Right window!
+    // 0.66..0.88: Hero celebrates at the fluttering red flag with golden sparkles!
+    // 0.88..1.00: Smooth reset glide back to start.
+    const qreal loop = std::fmod(time, 5.2) / 5.2;
+    const auto smooth = [](qreal t) {
+        const qreal c = qBound(0.0, t, 1.0);
+        return c * c * (3.0 - 2.0 * c);
+    };
 
-    // Compute lively hero position and mood along the three steps.
-    qreal hx = 63.0;
-    qreal hy = firstStep.top() - 18.2;
+    qreal lift = 0.0;
+    if (loop < 0.24)
+        lift = smooth(loop / 0.20);
+    else if (loop < 0.88)
+        lift = 1.0;
+    else
+        lift = 1.0 - smooth((loop - 0.88) / 0.12);
+
+    qreal join = 0.0;
+    if (loop >= 0.24 && loop < 0.46)
+        join = smooth((loop - 0.24) / 0.18);
+    else if (loop >= 0.46 && loop < 0.88)
+        join = 1.0;
+    else if (loop >= 0.88)
+        join = 1.0 - smooth((loop - 0.88) / 0.12);
+
+    const bool stitched = join > 0.96;
+    const qreal seamX = 126.0;
+
+    // Left mini-window (West cream paper, bottom edge lifts from 208 -> 154)
+    const qreal westBottom = 208.0 - 54.0 * lift;
+    const QRectF westWin(16.0, 44.0, seamX - 16.0, westBottom - 44.0);
+    // Right mini-window (East sage paper, slides from x=156 -> x=126)
+    const qreal eastX = 156.0 - 30.0 * join;
+    const QRectF eastWin(eastX, 44.0, 82.0, 164.0);
+
+    // Draw miniature paper shadows.
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(84, 62, 70, 28));
+    p.drawRect(westWin.translated(2.0, 3.0));
+    p.drawRect(eastWin.translated(2.0, 3.0));
+
+    // Draw West mini-sheet.
+    p.save();
+    p.setClipRect(westWin, Qt::IntersectClip);
+    p.fillRect(westWin, QColor("#F6EFE0"));
+    miniPlatform(QRectF(westWin.left(), 188.0, 56.0, 20.0));
+    miniPlatform(QRectF(72.0, 140.0, 54.0, 68.0));
+    p.restore();
+    miniWindowFrame(westWin, QColor(82, 66, 50, 182));
+    // Red dashed bottom-edge lift indicator right underneath West's rising edge.
+    if (lift < 0.98) {
+        const qreal cx = westWin.center().x();
+        const qreal by = westWin.bottom();
+        p.setPen(QPen(QColor(186, 68, 54, 195), 1.45, Qt::DashLine, Qt::RoundCap));
+        p.drawLine(QPointF(westWin.left() + 14, by + 0.5), QPointF(westWin.right() - 14, by + 0.5));
+        p.setPen(QPen(QColor(186, 68, 54, 215), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(cx, by + 16.0), QPointF(cx, by + 5.0));
+        const QPolygonF up{{cx - 4.5, by + 10.0}, {cx, by + 4.5}, {cx + 4.5, by + 10.0}};
+        p.drawPolyline(up);
+    }
+
+    // Draw East mini-sheet (pale sage green, contains matching ledge + fluttering flag!).
+    p.save();
+    p.setClipRect(eastWin, Qt::IntersectClip);
+    p.fillRect(eastWin, QColor("#EDF4EC"));
+    miniPlatform(QRectF(eastWin.left(), 140.0, eastWin.width(), 20.0));
+    {
+        const QPointF pole(eastWin.left() + 58.0, 140.0);
+        const qreal wave = qSin(time * 5.2) * 2.2;
+        p.setPen(QPen(QColor(72, 56, 42, 220), 1.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(pole, pole + QPointF(0, -28.0));
+        QPainterPath pennant(pole + QPointF(0.6, -27.5));
+        pennant.quadTo(pole.x() + 10.0, pole.y() - 29.5 + wave, pole.x() + 20.0, pole.y() - 25.5 - wave * 0.5);
+        pennant.lineTo(pole.x() + 15.5, pole.y() - 20.5);
+        pennant.quadTo(pole.x() + 10.0, pole.y() - 16.0 + wave, pole.x() + 0.6, pole.y() - 15.5);
+        pennant.closeSubpath();
+        p.setBrush(QColor(214, 72, 62, 224));
+        p.setPen(QPen(QColor(148, 46, 38, 215), 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(pennant);
+    }
+    p.restore();
+    miniWindowFrame(eastWin, QColor(72, 86, 74, 182));
+
+    // Glowing mint seam (preview dashed when approaching, bright stitched seam when snapped!).
+    if (join > 0.25) {
+        const qreal glowAlpha = stitched ? 1.0 : (join - 0.25) / 0.75 * 0.65;
+        QLinearGradient wash(QPointF(seamX - 10, 0), QPointF(seamX + 10, 0));
+        wash.setColorAt(0.0, QColor(47, 158, 143, 0));
+        wash.setColorAt(0.5, QColor(47, 158, 143, qRound(145 * glowAlpha)));
+        wash.setColorAt(1.0, QColor(47, 158, 143, 0));
+        p.fillRect(QRectF(seamX - 10, 46, 20, westBottom - 48), wash);
+        QPen seamPen(QColor(47, 158, 143, qRound(225 * glowAlpha)), stitched ? 2.0 : 1.3,
+                     stitched ? Qt::SolidLine : Qt::DashLine, Qt::RoundCap);
+        p.setPen(seamPen);
+        p.drawLine(QPointF(seamX, 46), QPointF(seamX, westBottom - 2));
+        if (stitched && loop >= 0.42 && loop < 0.56) {
+            const qreal sp = (loop - 0.42) / 0.14;
+            for (int k = 0; k < 3; ++k) {
+                const QPointF pt(seamX + (k - 1) * 7.0 * sp, 84.0 + k * 24.0);
+                const qreal r = 4.2 * (1.0 - sp);
+                p.setPen(QPen(QColor(47, 158, 143, qRound(220 * (1.0 - sp))), 1.25, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(pt + QPointF(-r, 0), pt + QPointF(r, 0));
+                p.drawLine(pt + QPointF(0, -r), pt + QPointF(0, r));
+            }
+        }
+    }
+
+    // Hero choreography across the two mini-windows!
+    qreal hx = 44.0;
+    qreal hy = qMin(188.0, westBottom) - 16.0;
     int facing = 1;
-    qreal motionX = 24.0;
+    qreal motionX = 16.0;
     bool onGround = true;
     HeroMood mood = HeroMood::Idle;
 
-    if (loop < 0.22) {
-        hx = 63.0;
-        hy = firstStep.top() - 18.2 - lift * 2.0;
-        motionX = 12.0;
-    } else if (loop < 0.42) {
-        const qreal u = (loop - 0.22) / 0.20;
-        hx = 63.0 + (122.0 - 63.0) * u;
-        hy = (firstStep.top() - 18.2) * (1.0 - u) + (middleStep.top() - 18.2) * u - qSin(u * M_PI) * 32.0;
+    if (loop < 0.24) {
+        hx = 44.0;
+        hy = qMin(188.0, westBottom) - 16.0;
+        mood = lift > 0.15 ? HeroMood::Jump : HeroMood::Idle;
+    } else if (loop < 0.44) {
+        const qreal u = (loop - 0.24) / 0.20;
+        hx = 44.0 + (98.0 - 44.0) * u;
+        hy = (154.0 - 16.0) * (1.0 - u) + (140.0 - 16.0) * u - qSin(u * M_PI) * 24.0;
+        onGround = false;
+        motionX = 130.0;
+        mood = u < 0.5 ? HeroMood::Jump : HeroMood::Fall;
+    } else if (loop < 0.66) {
+        const qreal u = (loop - 0.44) / 0.22;
+        hx = 98.0 + (164.0 - 98.0) * u;
+        hy = (140.0 - 16.0) - qSin(u * M_PI) * 28.0;
         onGround = false;
         motionX = 140.0;
         mood = u < 0.5 ? HeroMood::Jump : HeroMood::Fall;
-    } else if (loop < 0.62) {
-        const qreal u = (loop - 0.42) / 0.20;
-        hx = 122.0 + (175.0 - 122.0) * u;
-        hy = (middleStep.top() - 18.2) * (1.0 - u) + (lastStep.top() - 18.2) * u - qSin(u * M_PI) * 36.0;
-        onGround = false;
-        motionX = 140.0;
-        mood = u < 0.5 ? HeroMood::Jump : HeroMood::Fall;
-    } else if (loop < 0.86) {
-        hx = 175.0;
-        hy = lastStep.top() - 18.2;
+    } else if (loop < 0.88) {
+        hx = 164.0;
+        hy = 140.0 - 16.0;
         motionX = 0.0;
         mood = HeroMood::Celebrate;
-        // Tiny golden celebration sparkles around the flag!
         for (int s = 0; s < 4; ++s) {
-            const qreal phase = std::fmod((loop - 0.62) * 4.5 + s * 0.27, 1.0);
+            const qreal phase = std::fmod((loop - 0.66) * 4.5 + s * 0.27, 1.0);
             const qreal a = s * 1.45 - 0.9;
-            const QPointF sp(191.0 + std::cos(a) * (14.0 + phase * 22.0),
-                             lastStep.top() - 22.0 + std::sin(a) * (10.0 + phase * 18.0));
-            const qreal r = 4.2 * (1.0 - phase);
-            p.setPen(QPen(QColor(232, 168, 56, qRound(210 * (1.0 - phase))), 1.25, Qt::SolidLine, Qt::RoundCap));
+            const QPointF sp(184.0 + std::cos(a) * (11.0 + phase * 20.0),
+                             118.0 + std::sin(a) * (9.0 + phase * 16.0));
+            const qreal r = 3.8 * (1.0 - phase);
+            p.setPen(QPen(QColor(232, 168, 56, qRound(210 * (1.0 - phase))), 1.2, Qt::SolidLine, Qt::RoundCap));
             p.drawLine(sp + QPointF(-r, 0), sp + QPointF(r, 0));
             p.drawLine(sp + QPointF(0, -r), sp + QPointF(0, r));
         }
     } else {
-        const qreal u = (loop - 0.86) / 0.14;
-        hx = 175.0 + (63.0 - 175.0) * u;
-        hy = (lastStep.top() - 18.2) * (1.0 - u) + (firstStep.top() - 18.2) * u - qSin(u * M_PI) * 28.0;
+        const qreal u = (loop - 0.88) / 0.12;
+        hx = 164.0 + (44.0 - 164.0) * u;
+        hy = (140.0 - 16.0) * (1.0 - u) + (188.0 - 16.0) * u - qSin(u * M_PI) * 24.0;
         facing = -1;
         onGround = false;
         motionX = -150.0;
         mood = HeroMood::Jump;
     }
 
+    // Interactive poke Easter Egg bounce + sparkle burst!
+    if (pokeAge >= 0.0 && pokeAge < 0.68) {
+        const qreal pu = pokeAge / 0.68;
+        hy -= qSin(pu * M_PI) * 26.0;
+        mood = HeroMood::Celebrate;
+        onGround = false;
+        const std::array<QColor, 3> colors{Pencil::amber, Pencil::red, Pencil::mint};
+        for (int s = 0; s < 7; ++s) {
+            const qreal a = s * (2.0 * M_PI / 7.0) + pokeCount * 0.65;
+            const qreal dist = 12.0 + pu * 34.0;
+            const QPointF sp(hx + std::cos(a) * dist, hy + std::sin(a) * dist * 0.85);
+            const qreal r = 4.6 * (1.0 - pu);
+            QColor c = colors[s % 3];
+            c.setAlpha(qRound(235 * (1.0 - pu)));
+            p.setPen(QPen(c, 1.35, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(sp + QPointF(-r, 0), sp + QPointF(r, 0));
+            p.drawLine(sp + QPointF(0, -r), sp + QPointF(0, r));
+        }
+    }
+
     p.translate(hx, hy);
-    p.scale(1.36, 1.36);
+    p.scale(1.22, 1.22);
     drawFoldedPlayer(p, time, facing, motionX, onGround, mood, time * 14.0);
     p.restore();
-
-    // Two tasteful translucent masking-tape strips pinning the diorama card.
-    Pencil::tape(p, QRectF(-10, -7, 36, 13), -26.0, 91u);
-    Pencil::tape(p, QRectF(224, -7, 36, 13), 24.0, 147u);
     p.restore();
 }
 
 void drawTitleLettering(QPainter &p)
 {
+    // Subtle architect's sketchbook spine shadow, crease & binding stitch along the left edge.
+    QLinearGradient spine(0, 0, 22, 0);
+    spine.setColorAt(0.0, QColor(96, 76, 56, 34));
+    spine.setColorAt(0.75, QColor(96, 76, 56, 10));
+    spine.setColorAt(1.0, QColor(96, 76, 56, 0));
+    p.fillRect(QRectF(0, 0, 22, 380), spine);
+    p.setPen(QPen(QColor(112, 88, 66, 72), 0.85, Qt::DashLine));
+    p.drawLine(QPointF(16, 14), QPointF(16, 366));
+    p.setPen(QPen(QColor(112, 88, 66, 95), 0.8));
+    p.setBrush(QColor(238, 228, 212, 165));
+    for (const qreal hy : {88.0, 190.0, 292.0})
+        p.drawEllipse(QPointF(8.5, hy), 3.0, 3.0);
+
+    // Warm sunlit watercolor highlight wash behind the tilted title frame.
+    const QPolygonF titleBox{{29, 142}, {24, 65}, {258, 58}, {266, 145}, {29, 153}};
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(246, 218, 174, 46));
+    p.drawPolygon(titleBox);
+
     const QColor draft(130, 103, 74, 94);
     p.setPen(QPen(draft, 0.7, Qt::DashLine));
     p.drawLine(QPointF(31, 101), QPointF(262, 93));
     p.drawLine(QPointF(31, 148), QPointF(264, 141));
     p.setPen(QPen(QColor(167, 60, 48, 170), 1.1, Qt::DashLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
-    p.drawPolyline(QPolygonF{{29, 142}, {24, 65}, {258, 58}, {266, 145}, {29, 153}});
+    p.drawPolyline(titleBox);
     QTransform tilt;
     tilt.translate(32, 130);
     tilt.rotate(-2.5);
@@ -987,14 +1284,105 @@ void drawTitleHome(QPainter &p, const TitleWindow &title, qreal time, const QReg
 {
     for (int i = 0; i < title.buttonCount(); ++i) {
         const auto button = title.logicalButtonRect(i);
-        if (!needsInk(p, dirty, button.adjusted(-13, -13, 13, 13)))
+        if (!needsInk(p, dirty, button.adjusted(-13, -13, 18, 13)))
             continue;
-        drawTitleButton(p, button, title.highlightedButton() == i);
-        letter(p, title.buttonText(i), 20, button.adjusted(16, 4, -14, -6), Pencil::graphite);
+        const bool hot = title.highlightedButton() == i;
+        const QRectF visual = hot ? button.translated(4.0, 0.0) : button;
+        drawTitleButton(p, visual, hot);
+        drawTitleButtonIcon(p, i, QPointF(visual.left() + 20.0, visual.center().y()), hot);
+        letter(p, title.buttonText(i), 20, visual.adjusted(32, 4, -12, -6), Pencil::graphite);
     }
+
+    // Bottom-left completion progress pill on the cover page.
+    const QRectF stamp(38, 334, 72, 24);
+    if (needsInk(p, dirty, stamp.adjusted(-4, -4, 4, 4))) {
+        const bool allDone = title.finishedCount() == title.levels().stages.size() && title.finishedCount() > 0;
+        p.save();
+        p.setPen(QPen(allDone ? QColor(174, 68, 57, 175) : QColor(122, 98, 76, 118), 0.9, Qt::DashLine));
+        p.setBrush(allDone ? QColor(217, 75, 67, 22) : QColor(250, 244, 230, 175));
+        p.drawRoundedRect(stamp, 4.5, 4.5);
+        p.restore();
+        const QString progress = QStringLiteral("%1/%2")
+            .arg(title.finishedCount()).arg(title.levels().stages.size());
+        letter(p, progress, 13.5, stamp.adjusted(6, 2, -6, -2),
+               allDone ? QColor("#AE4439") : QColor("#7B604B"), Qt::AlignCenter);
+    }
+
     if (needsInk(p, dirty, QRectF(273, 42, 294, 283)))
-        drawDiorama(p, time);
+        drawDiorama(p, time, title.pokeAge(), title.pokeCount());
     drawTitleToggles(p, title, dirty);
+}
+
+void drawLasers(QPainter &p, Sheet sheet, const QRectF &content, const WorldSimulation &world)
+{
+    p.save();
+    const QPointF view = content.topLeft();
+    const QPointF offset = world.paper(sheet).worldOrigin - view;
+    const auto &page = world.level().page(sheet);
+    for (const auto &beam : world.laserSegments()) {
+        if (beam.sheet != sheet)
+            continue;
+        const QPointF start = beam.start - view;
+        const QPointF end = beam.end - view;
+        const QColor ink = beam.lethal ? Pencil::red : Pencil::amber;
+        const QColor glow = beam.lethal ? QColor(182, 20, 54, 45) : QColor(238, 158, 30, 58);
+        p.setPen(QPen(glow, 8, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(start, end);
+        p.setPen(QPen(ink, 2, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(start, end);
+        QPen dash(QColor(255, 249, 211, 220), 0.9, Qt::SolidLine, Qt::RoundCap);
+        dash.setDashPattern({5, 11});
+        dash.setDashOffset(-std::fmod(world.time() * 38, 16.0));
+        p.setPen(dash);
+        p.drawLine(start, end);
+        if (beam.hitReceiver || content.adjusted(1, 1, -1, -1).contains(beam.end)) {
+            p.setPen(QPen(beam.hitReceiver ? Pencil::mint : ink, 1.1, Qt::SolidLine, Qt::RoundCap));
+            for (const QPointF ray : {QPointF(5, -2), QPointF(-3, -5), QPointF(-5, 2), QPointF(2, 4)})
+                p.drawLine(end + ray * 0.3, end + ray);
+        }
+    }
+    for (const auto &emitter : page.lasers) {
+        if (visibleSpike(emitter.nozzle().translated(offset), QRectF(QPointF(), content.size())).isEmpty())
+            continue;
+        const QPointF center = emitter.pos + offset;
+        const QPointF forward = emitter.dir;
+        const QPointF side(-forward.y(), forward.x());
+        p.setPen(QPen(Pencil::graphite, 1.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor("#C4A77A"));
+        p.drawPolygon(QPolygonF{center - forward * 4 - side * 5, center + forward * 2 - side * 4,
+                                center + forward * 5 - side * 2, center + forward * 5 + side * 2,
+                                center + forward * 2 + side * 4, center - forward * 4 + side * 5});
+        p.drawLine(center - forward * 2 - side * 3, center - forward * 2 + side * 3);
+        p.setPen(Qt::NoPen);
+        p.setBrush(emitter.lethal ? Pencil::red : Pencil::amber);
+        p.drawEllipse(center + forward * 2, 2.2, 2.2);
+    }
+    for (const auto &receiver : page.receivers) {
+        const QRectF rect = receiver.rect.translated(offset);
+        if (visibleSpike(rect, QRectF(QPointF(), content.size())).isEmpty())
+            continue;
+        const QPointF center = rect.center();
+        const bool powered = world.pressed(receiver.id);
+        if (powered) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(92, 207, 174, 72));
+            p.drawEllipse(center, rect.width() / 2 + 5, rect.height() / 2 + 5);
+            p.setPen(QPen(Pencil::mint, 1.2, Qt::SolidLine, Qt::RoundCap));
+            for (const QPointF ray : {QPointF(-1, -1), QPointF(1, -1), QPointF(-1, 1), QPointF(1, 1)}) {
+                const QPointF tick(ray.x() * rect.width() / 2, ray.y() * rect.height() / 2);
+                p.drawLine(center + tick + ray, center + tick + ray * 4);
+            }
+        }
+        p.setPen(QPen(powered ? Pencil::mint.darker(135) : Pencil::graphite, 1.2, Qt::SolidLine,
+                      Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(powered ? QColor("#F8DE8C") : QColor("#D4CABB"));
+        p.drawPolygon(QPolygonF{QPointF(center.x(), rect.top()), QPointF(rect.right(), center.y() - 1),
+                                QPointF(center.x() + 1, rect.bottom()), QPointF(rect.left(), center.y())});
+        p.setPen(Qt::NoPen);
+        p.setBrush(powered ? Pencil::mint.darker(115) : QColor(112, 92, 74, 150));
+        p.drawEllipse(center, 2.3, 2.3);
+    }
+    p.restore();
 }
 
 void drawStageThumbnail(QPainter &p, const QRectF &frame, const LevelData &level, const LevelLayout &layout)
@@ -1018,6 +1406,8 @@ void drawStageThumbnail(QPainter &p, const QRectF &frame, const LevelData &level
     const QRectF inner = frame.adjusted(4, 4, -4, -4);
     const qreal scale = qMin(inner.width() / bounds.width(), inner.height() / bounds.height());
     const QPointF offset = inner.center() - bounds.center() * scale;
+    WorldSimulation preview;
+    preview.start(level, layout);
 
     const auto mapRect = [&](const QRectF &r) {
         return QRectF(r.x() * scale + offset.x(), r.y() * scale + offset.y(),
@@ -1055,6 +1445,12 @@ void drawStageThumbnail(QPainter &p, const QRectF &frame, const LevelData &level
         p.setBrush(QColor("#D8A660"));
         for (const auto &cr : page.crates)
             p.drawRect(mapRect(QRectF(cr + o, QSizeF(crateSize, crateSize))).intersected(wr));
+        for (const auto &beam : preview.laserSegments()) {
+            if (beam.sheet == s) {
+                p.setPen(QPen(beam.lethal ? Pencil::red : Pencil::amber, 1.0, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(beam.start * scale + offset, beam.end * scale + offset);
+            }
+        }
         if (page.flag) {
             const QPointF fp((*page.flag + o).x() * scale + offset.x(),
                              (*page.flag + o).y() * scale + offset.y());
@@ -1111,7 +1507,7 @@ void drawChapters(QPainter &p, const TitleWindow &title, bool cached, const QReg
         p.restore();
 
         const auto drawThumbnail = [&](QPainter &target) {
-            drawStageThumbnail(target, QRectF(button.left() + 9, button.top() + 7, 56, 34),
+            drawStageThumbnail(target, QRectF(button.left() + 10, button.top() + 8, 76, 42),
                                title.levels().stages[i], title.thumbnailLayout(i));
         };
         if (cached) {
@@ -1130,25 +1526,23 @@ void drawChapters(QPainter &p, const TitleWindow &title, bool cached, const QReg
             drawThumbnail(p);
         }
 
-        letter(p, QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0')), 13.5,
-               QRectF(button.left() + 72, button.top() + 6, 24, 17), QColor("#8A684E"));
-        const QString titleText = title.buttonText(i);
-        const auto separator = QStringLiteral(" · ");
-        letter(p, titleText.section(separator, 0, 0), 15.5,
-               QRectF(button.left() + 98, button.top() + 5, 108, 19), Pencil::graphite);
-        const auto subtitle = titleText.section(separator, 1);
-        if (!subtitle.isEmpty()) {
-            letter(p, subtitle, 12.5,
-                   QRectF(button.left() + 72, button.top() + 25, 130, 16), QColor("#7B624E"));
-        }
+        const QString stageNum = QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0'));
+        letter(p, stageNum, 24.0,
+               QRectF(button.left() + 98, button.top() + 12, 86, 30), Pencil::graphite,
+               Qt::AlignLeft | Qt::AlignVCenter);
+        p.save();
+        p.setPen(QPen(highlighted ? QColor(186, 68, 54, 150) : QColor(122, 98, 76, 86), 1.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(button.left() + 98, button.bottom() - 12),
+                   QPointF(button.left() + 144, button.bottom() - 12));
+        p.restore();
         if (title.chapterFinished(i)) {
-            const QRectF stamp(button.right() - 29, button.center().y() - 11, 22, 22);
+            const QRectF stamp(button.right() - 32, button.center().y() - 12, 24, 24);
             p.save();
             p.setPen(QPen(QColor(174, 68, 57, 175), 1.15, Qt::DashLine));
             p.setBrush(QColor(217, 75, 67, 24));
             p.drawEllipse(stamp);
             p.restore();
-            letter(p, PaperCopy::complete, 14.5, stamp.adjusted(2, 2, -2, -2), QColor("#AE4439"), Qt::AlignCenter);
+            letter(p, PaperCopy::complete, 15.0, stamp.adjusted(2, 2, -2, -2), QColor("#AE4439"), Qt::AlignCenter);
         }
     }
 }
@@ -1239,7 +1633,7 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
     };
     const auto add = [&](const QRectF &bounds) { addDamage(current.movingInk, bounds); };
     const auto finish = [&] {
-        QRegion dirty = damage | current.movingInk | previous.movingInk;
+        QRegion dirty = damage | current.movingInk | previous.movingInk | current.laserInk | previous.laserInk;
         // Keep an overlapping object's full antialiased strokes inside the repaint clip.
         QRegion expanded = dirty;
         do {
@@ -1284,6 +1678,16 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
 
     const auto &page = world.level().page(sheet);
     const QPointF offset = world.paper(sheet).worldOrigin - origin;
+    for (const auto &beam : world.laserSegments()) {
+        if (beam.sheet == sheet) {
+            const QRectF line = QRectF(beam.start - origin, beam.end - origin).normalized();
+            addDamage(current.laserInk, line.adjusted(-8, -8, 8, 8));
+        }
+    }
+    for (const auto &emitter : page.lasers)
+        addDamage(current.laserInk, emitter.nozzle().translated(offset).adjusted(-3, -3, 3, 3));
+    for (const auto &receiver : page.receivers)
+        addDamage(current.laserInk, receiver.rect.translated(offset).adjusted(-8, -8, 8, 8));
     if (inkChanged)
         damage += terrainInkDamage(toWidget, sheet, content, world);
     const auto item = [&](const QRectF &bounds, qreal pose, bool grounded = false) {
@@ -1337,6 +1741,20 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
         border(local, 6, allEdges);
     if (sheet == Sheet::West && vfx.bannerAlpha() > 0.01)
         add(QRectF(local.width() / 2 - 96, 16, 192, 52));
+    if (world.level().number == 1 && vfx.hasActiveTutorial()) {
+        if (sheet == Sheet::West) {
+            if (vfx.tutorialAlpha(0) > 0.01)
+                add(QRectF(offset.x() + 8, offset.y() + 104, 144, 72));
+            if (vfx.tutorialAlpha(1) > 0.01)
+                add(QRectF(192, local.height() - 72, 120, 72));
+            if (vfx.tutorialAlpha(2) > 0.01)
+                add(QRectF(local.width() - 116, offset.y() + 48, 116, 92));
+            if (vfx.tutorialAlpha(3) > 0.01)
+                add(QRectF(local.width() - 48, offset.y() + 136, 48, 34));
+        } else if (sheet == Sheet::East && vfx.tutorialAlpha(3) > 0.01) {
+            add(QRectF(0, offset.y() + 114, 134, 62));
+        }
+    }
     return finish();
 }
 
@@ -1392,6 +1810,7 @@ void SketchPainter::paint(QPainter &p, Sheet sheet, const QRectF &content,
             if (seam.involves(sheet))
                 drawJoin(p, sheet, content, seam, world.time(), vfx ? vfx->seamFlash(seam) : 0.0);
         }
+        drawLasers(p, sheet, content, world);
         for (qsizetype index = 0; index < world.crateCount(); ++index) {
             const auto &crate = world.crate(index);
             if (!world.occupies(crate, sheet))
@@ -1407,8 +1826,10 @@ void SketchPainter::paint(QPainter &p, Sheet sheet, const QRectF &content,
         }
         if (world.occupies(world.player(), sheet))
             drawPlayer(p, content.topLeft(), world, vfx);
-        if (vfx)
+        if (vfx) {
+            drawTutorialHints(p, sheet, content, world, *vfx);
             drawParticles(p, content, *vfx);
+        }
         p.restore();
 
         // Subtle crimson rim flash when resetting from hazards.
@@ -1492,18 +1913,19 @@ void SketchPainter::paintJournal(QPainter &p, const QList<LevelData> &levels, co
                    0, 747, QColor(159, 61, 50, 168), false);
 
     for (qsizetype stage = 0; stage < levels.size(); ++stage) {
-        const qreal top = 70 + (stage / 2) * 42;
+        const qreal top = 78 + (stage / 2) * 52;
         const qreal left = 30 + (stage % 2) * 216;
         const bool won = finished.contains(stage);
         if (won) {
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(217, 75, 67, 16));
-            p.drawRoundedRect(QRectF(left - 2, top - 2, 206, 30), 4, 4);
+            p.drawRoundedRect(QRectF(left - 2, top - 2, 206, 32), 4, 4);
         }
-        letter(p, won ? PaperCopy::complete : PaperCopy::incomplete, 16.5, QRectF(left, top, 24, 25),
+        letter(p, won ? PaperCopy::complete : PaperCopy::incomplete, 17.5, QRectF(left, top, 24, 28),
                won ? QColor("#AE4439") : QColor("#88735C"), Qt::AlignCenter);
-        letter(p, levels[stage].title, 15.5, QRectF(left + 28, top, 174, 25), Pencil::graphite);
-        Pencil::stroke(p, {{left, top + 31}, {left + 98, top + 30.5}, {left + 202, top + 31}},
+        const QString stageNum = QStringLiteral("%1").arg(levels[stage].number, 2, 10, QLatin1Char('0'));
+        letter(p, stageNum, 18.0, QRectF(left + 32, top, 168, 28), Pencil::graphite, Qt::AlignLeft | Qt::AlignVCenter);
+        Pencil::stroke(p, {{left, top + 34}, {left + 98, top + 33.5}, {left + 202, top + 34}},
                        0, 277 + quint32(stage), QColor(98, 76, 52, 50), false);
     }
 

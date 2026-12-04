@@ -1,92 +1,70 @@
 {
   "stages": [
     {
-      "title": "裁切世界 · Crop",
-      "note": "抬窗底上崖 · 裁刺过坑 · 拉右边拨箱",
+      "title": "01",
+      "note": "",
       "west": {
-        "initial": [640, 380],
-        "minimum": [260, 170],
-        "maximum": [640, 380],
-        "resize": "LTRB",
-        "seam": ""
+        "initial": [480, 320],
+        "minimum": [398, 180],
+        "maximum": [480, 320],
+        "resize": "RB",
+        "seam": "R"
       },
-      "spawn": [48, 352],
+      "east": {
+        "initial": [210, 320],
+        "minimum": [210, 320],
+        "maximum": [210, 320],
+        "resize": "",
+        "seam": "L"
+      },
+      "spawn": [36, 260],
       "pages": {
         "west": {
           "platforms": [
-            [136, 224, 124, 156],
-            [446, 124, 194, 16],
-            [446, 0, 18, 124],
-            [460, 360, 180, 20],
-            [518, 224, 122, 18]
+            [0, 288, 128, 32],
+            [128, 180, 42, 140],
+            [336, 180, 144, 24],
+            [330, 92, 150, 16],
+            [330, 32, 16, 60],
+            [330, 32, 150, 14]
           ],
           "spikes": [
             {
-              "rect": [264, 326, 196, 24],
+              "rect": [174, 212, 158, 22],
               "ceiling": false
             }
           ],
           "crates": [
-            [586, 92]
+            [432, 60]
           ],
-          "flag": [596, 360],
           "buttons": [
             {
               "id": "A",
-              "rect": [506, 116, 44, 8]
+              "rect": [356, 84, 42, 8]
             }
           ],
           "gates": [
             {
               "buttonId": "A",
-              "rect": [518, 242, 20, 118]
+              "rect": [342, 108, 18, 72]
             }
           ]
+        },
+        "east": {
+          "platforms": [
+            [0, 180, 210, 24]
+          ],
+          "spikes": [],
+          "crates": [],
+          "buttons": [],
+          "gates": [],
+          "flag": [154, 180]
         }
       },
       "number": 1
     },
     {
-      "title": "竖井升降机 · Lift",
-      "note": "",
-      "west": {
-        "initial": [600, 400],
-        "minimum": [260, 170],
-        "maximum": [600, 400],
-        "resize": "RB",
-        "seam": ""
-      },
-      "spawn": [56, 340],
-      "pages": {
-        "west": {
-          "platforms": [
-            [160, 368, 440, 32],
-            [160, 248, 440, 20],
-            [160, 164, 440, 20]
-          ],
-          "crates": [
-            [420, 336]
-          ],
-          "flag": [532, 164],
-          "spikes": [],
-          "buttons": [
-            {
-              "id": "A",
-              "rect": [470, 240, 44, 8]
-            }
-          ],
-          "gates": [
-            {
-              "buttonId": "A",
-              "rect": [350, 0, 20, 164]
-            }
-          ]
-        }
-      },
-      "number": 2
-    },
-    {
-      "title": "折纸大楼 · Fold",
+      "title": "02",
       "note": "",
       "west": {
         "initial": [300, 300],
@@ -138,68 +116,10 @@
           ]
         }
       },
-      "number": 3
+      "number": 2
     },
     {
-      "title": "悬顶之重 · Suspend",
-      "note": "",
-      "west": {
-        "initial": [660, 360],
-        "minimum": [280, 180],
-        "maximum": [660, 360],
-        "resize": "B",
-        "seam": ""
-      },
-      "lens": {
-        "initial": [210, 308],
-        "minimum": [84, 304],
-        "maximum": [340, 360],
-        "resize": "LTRB",
-        "seam": ""
-      },
-      "spawn": [44, 278],
-      "pages": {
-        "west": {
-          "platforms": [
-            [0, 306, 290, 54],
-            [482, 306, 178, 54]
-          ],
-          "spikes": [
-            {
-              "rect": [114, 0, 76, 24],
-              "ceiling": true
-            },
-            {
-              "rect": [288, 0, 190, 24],
-              "ceiling": true
-            },
-            {
-              "rect": [294, 334, 188, 26],
-              "ceiling": false
-            }
-          ],
-          "crates": [
-            [128, 274]
-          ],
-          "flag": [596, 306],
-          "buttons": [
-            {
-              "id": "A",
-              "rect": [216, 0, 44, 8]
-            }
-          ],
-          "gates": [
-            {
-              "buttonId": "A",
-              "rect": [518, 0, 22, 306]
-            }
-          ]
-        }
-      },
-      "number": 4
-    },
-    {
-      "title": "终幕 · Windows",
+      "title": "03",
       "note": "",
       "west": {
         "initial": [300, 300],
@@ -268,10 +188,10 @@
           ]
         }
       },
-      "number": 5
+      "number": 3
     },
     {
-      "title": "错尺 · Scale",
+      "title": "04",
       "note": "",
       "west": {
         "initial": [620, 400],
@@ -306,6 +226,9 @@
             [528, 116],
             [582, 336]
           ],
+          "lasers": [
+            {"pos": [612, 334], "dir": "L", "lethal": true}
+          ],
           "buttons": [
             {
               "id": "A",
@@ -329,10 +252,10 @@
           "flag": [338, 148]
         }
       },
-      "number": 6
+      "number": 4
     },
     {
-      "title": "倒影双井 · Mirror",
+      "title": "05",
       "note": "",
       "west": {
         "initial": [340, 210],
@@ -412,127 +335,117 @@
           "flag": [298, 190]
         }
       },
-      "number": 7
+      "number": 5
     },
     {
-      "title": "四窗转盘 · Hub",
+      "title": "06",
       "note": "",
       "west": {
-        "initial": [220, 210],
-        "minimum": [220, 210],
-        "maximum": [220, 210],
-        "resize": "",
-        "seam": "LR"
+        "initial": [320, 230],
+        "minimum": [240, 150],
+        "maximum": [320, 230],
+        "resize": "RB",
+        "seam": "R"
       },
       "east": {
-        "initial": [230, 210],
-        "minimum": [230, 210],
-        "maximum": [230, 210],
-        "resize": "",
-        "seam": "LTB"
+        "initial": [300, 230],
+        "minimum": [300, 150],
+        "maximum": [300, 230],
+        "resize": "B",
+        "seam": "LT"
       },
       "north": {
-        "initial": [210, 160],
-        "minimum": [210, 160],
-        "maximum": [210, 160],
+        "initial": [220, 150],
+        "minimum": [220, 150],
+        "maximum": [220, 150],
         "resize": "",
-        "seam": "L"
+        "seam": "B"
       },
-      "hub": {
-        "initial": [180, 200],
-        "minimum": [180, 68],
-        "maximum": [180, 200],
-        "resize": "B",
-        "seam": "LTRB"
+      "lens": {
+        "initial": [110, 220],
+        "minimum": [72, 110],
+        "maximum": [260, 320],
+        "resize": "LTRB",
+        "seam": ""
       },
-      "spawn": [26, 154],
+      "spawn": [16, 174],
       "pages": {
         "west": {
           "platforms": [
-            [0, 182, 220, 28],
-            [0, 74, 220, 16]
+            [0, 202, 58, 28],
+            [222, 150, 98, 20],
+            [184, 34, 14, 58],
+            [184, 34, 136, 14],
+            [184, 92, 136, 14]
           ],
           "spikes": [
             {
-              "rect": [86, 54, 44, 20],
+              "rect": [62, 186, 156, 24],
               "ceiling": false
             }
           ],
           "crates": [
-            [24, 42]
+            [276, 60]
+          ],
+          "lasers": [
+            {"pos": [312, 134], "dir": "L", "lethal": true},
+            {"pos": [8, 128], "dir": "R", "lethal": false}
           ],
           "buttons": [
             {
               "id": "A",
-              "rect": [116, 174, 44, 8]
-            },
-            {
-              "id": "B",
-              "rect": [156, 66, 44, 8]
+              "rect": [204, 84, 42, 8]
             }
           ],
           "gates": []
         },
         "east": {
           "platforms": [
-            [0, 182, 166, 28],
-            [212, 92, 18, 118],
-            [0, 76, 230, 16]
+            [0, 150, 88, 20],
+            [172, 202, 128, 28]
           ],
           "spikes": [
             {
-              "rect": [6, 56, 44, 20],
+              "rect": [0, 0, 68, 22],
+              "ceiling": true
+            },
+            {
+              "rect": [92, 206, 76, 24],
               "ceiling": false
             }
           ],
           "crates": [
-            [124, 150]
+            [176, 170]
           ],
-          "buttons": [
-            {
-              "id": "C",
-              "rect": [152, 68, 44, 8]
-            }
+          "lasers": [
+            {"pos": [292, 24], "dir": "L", "lethal": true}
           ],
-          "gates": [
-            {
-              "buttonId": "A",
-              "rect": [52, 92, 18, 90]
-            }
-          ]
+          "receivers": [
+            {"id": "B", "rect": [284, 116, 14, 24]}
+          ],
+          "gates": []
         },
         "north": {
           "platforms": [
-            [0, 132, 210, 28]
+            [64, 124, 156, 26]
           ],
           "spikes": [],
           "crates": [],
           "buttons": [],
           "gates": [
             {
-              "buttonId": "B",
-              "rect": [72, 0, 18, 132]
+              "buttonId": "A",
+              "rect": [96, 0, 18, 124]
             },
             {
-              "buttonId": "C",
-              "rect": [112, 0, 18, 132]
+              "buttonId": "B",
+              "rect": [134, 0, 18, 124]
             }
           ],
-          "flag": [168, 132]
-        },
-        "hub": {
-          "platforms": [
-            [0, 174, 108, 26],
-            [164, 174, 16, 26],
-            [0, 68, 108, 16]
-          ],
-          "spikes": [],
-          "crates": [],
-          "buttons": [],
-          "gates": []
+          "flag": [186, 124]
         }
       },
-      "number": 8
+      "number": 6
     }
   ]
 }

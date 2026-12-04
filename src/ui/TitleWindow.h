@@ -22,14 +22,18 @@ public:
     QRectF logicalButtonRect(int index) const;
     QRectF logicalMuteButtonRect() const;
     QRectF logicalBackdropButtonRect() const;
+    QRectF logicalDioramaRect() const;
     QRectF buttonRect(int index) const;
     QRectF muteButtonRect() const;
     QRectF backdropButtonRect() const;
+    QRectF dioramaRect() const;
     QString buttonText(int index) const;
     int buttonCount() const;
     int highlightedButton() const { return m_hover >= 0 ? m_hover : m_selected; }
     bool muteHovered() const { return m_hoverMute; }
     bool backdropHovered() const { return m_hoverBackdrop; }
+    qreal pokeAge() const;
+    int pokeCount() const { return m_pokeCount; }
     bool isMuted() const;
     bool isBackdropEnabled() const;
     bool isChapterPage() const { return m_chapters; }
@@ -67,6 +71,8 @@ private:
     QTimer m_timer;
     QElapsedTimer m_clock;
     qint64 m_frame = 0;
+    qint64 m_pokeFrame = -1000;
+    int m_pokeCount = 0;
     bool m_chapters = false;
     bool m_canResume = false;
     int m_selected = 0;

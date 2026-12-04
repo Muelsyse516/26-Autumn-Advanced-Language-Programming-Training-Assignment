@@ -62,6 +62,7 @@ public:
     void refocusActive();
     void playPaperPickup(Sheet sheet);
     void playPaperDrop(Sheet sheet);
+    void playDioramaPoke();
     void playUiHover();
     void playUiClick();
     void requestQuit();

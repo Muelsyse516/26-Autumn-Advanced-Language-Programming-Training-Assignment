@@ -282,6 +282,14 @@ void GameController::playPaperDrop(Sheet sheet)
         m_sound.play(SoundEngine::Cue::PaperDrop, stereoPan(m_world.window(sheet).center().x()));
 }
 
+void GameController::playDioramaPoke()
+{
+    if (m_animate) {
+        m_sound.play(SoundEngine::Cue::Jump, 0.25);
+        m_sound.play(SoundEngine::Cue::Stitch, 0.30);
+    }
+}
+
 void GameController::playUiHover()
 {
     if (m_animate)
@@ -415,8 +423,6 @@ void GameController::cornerActivated(CornerAction action)
     case CornerAction::Stage4:
     case CornerAction::Stage5:
     case CornerAction::Stage6:
-    case CornerAction::Stage7:
-    case CornerAction::Stage8:
         selectStage(static_cast<int>(action) - static_cast<int>(CornerAction::Stage1));
         break;
     case CornerAction::Reset: selectStage(m_stage); break;
@@ -512,7 +518,7 @@ void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
         return;
     }
     m_keys.insert(key);
-    if (key >= Qt::Key_1 && key <= Qt::Key_8) {
+    if (key >= Qt::Key_1 && key <= Qt::Key_6) {
         playUiClick();
         selectStage(key - Qt::Key_1);
     } else if (key == Qt::Key_R) {

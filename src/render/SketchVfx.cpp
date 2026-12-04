@@ -38,6 +38,13 @@ void SketchVfx::resetForStage(const WorldSimulation &world, bool showBanner)
     m_runPhase = 0.0;
     m_pushTimer = 0.0;
     m_runDustAccum = 0.0;
+    m_tutorialEnabled = showBanner && world.level().number == 1;
+    m_tutWalked = false;
+    m_tutJumped = false;
+    m_tutLifted = false;
+    m_tutPushed = false;
+    m_tutStitched = false;
+    m_tutorialAlpha = {m_tutorialEnabled ? 1.0 : 0.0, 0.0, 0.0, 0.0};
     for (Sheet sheet : playableSheets) {
         const auto &page = world.level().page(sheet);
         for (const auto &btn : page.buttons) {
@@ -272,7 +279,7 @@ VfxStepSignals SketchVfx::observe(const WorldSimulation &world,
         }
     }
 
-    // 4. Reset VFX (spikes, crush, broken seam, closing gate).
+    // 4. Shared reset flash for spikes, lasers, crush, broken seams, and closing gates.
     if (events.reset != ResetReason::None) {
         m_resetFlash = 0.85;
         m_pageTurn = 0.55;
@@ -373,7 +380,36 @@ VfxStepSignals SketchVfx::observe(const WorldSimulation &world,
         }
     }
 
-    // 8. Stage completion celebration confetti!
+    // 8. Stage 01 progressive diegetic tutorial fade states.
+    if (m_tutorialEnabled && world.level().number == 1) {
+        const QPointF pLocal = player.body.topLeft() - world.paper(player.owner).worldOrigin;
+        if (qAbs(pLocal.x() - world.level().spawn.x()) > 22.0)
+            m_tutWalked = true;
+        if (events.jumped)
+            m_tutJumped = true;
+        if (world.paper(Sheet::West).cropRect.bottom() <= 212.0 || pLocal.y() <= 160.0)
+            m_tutLifted = true;
+        if (world.pressed(QStringLiteral("A")))
+            m_tutPushed = true;
+        if (!world.seams().isEmpty())
+            m_tutStitched = true;
+
+        const bool show0 = !(m_tutWalked && m_tutJumped) && !m_tutLifted;
+        const bool show1 = !m_tutLifted && (m_tutWalked || pLocal.x() > 68.0);
+        const bool show2 = m_tutLifted && !m_tutPushed && (pLocal.x() > 140.0 || pLocal.y() <= 165.0);
+        const bool show3 = m_tutPushed && !m_tutStitched && !world.completed();
+        const std::array<bool, 4> targets{show0, show1, show2, show3};
+        for (int i = 0; i < 4; ++i) {
+            const qreal target = targets[i] ? 1.0 : 0.0;
+            const qreal step = (target > m_tutorialAlpha[i]) ? dt * 3.4 : dt * 2.8;
+            if (m_tutorialAlpha[i] < target)
+                m_tutorialAlpha[i] = qMin(target, m_tutorialAlpha[i] + step);
+            else if (m_tutorialAlpha[i] > target)
+                m_tutorialAlpha[i] = qMax(target, m_tutorialAlpha[i] - step);
+        }
+    }
+
+    // 9. Stage completion celebration confetti!
     if (events.completed) {
         const QPointF origin = world.paper(player.owner).worldOrigin;
         QPointF burstCenter = player.body.center();
@@ -458,4 +494,17 @@ qreal SketchVfx::seamFlash(const OpenSeam &seam) const
             return qBound(0.0, g.flash, 1.0);
     }
     return 0.0;
+}
+
+qreal SketchVfx::tutorialAlpha(int beat) const
+{
+    return (beat >= 0 && beat < int(m_tutorialAlpha.size())) ? m_tutorialAlpha[beat] : 0.0;
+}
+
+bool SketchVfx::hasActiveTutorial() const
+{
+    for (qreal a : m_tutorialAlpha)
+        if (a > 0.01)
+            return true;
+    return false;
 }

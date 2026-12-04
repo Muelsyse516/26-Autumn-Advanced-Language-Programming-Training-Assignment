@@ -109,6 +109,33 @@ bool readPage(const QJsonObject &object, PageGeometry &page, const QRectF &arena
             return false;
         page.buttons.append({id, rect});
     }
+    if ((object.contains("lasers") && !object["lasers"].isArray())
+        || (object.contains("receivers") && !object["receivers"].isArray()))
+        return false;
+    for (const auto &entry : object["lasers"].toArray()) {
+        const auto laser = entry.toObject();
+        const auto pos = point(laser["pos"]);
+        const QString direction = laser["dir"].toString();
+        const auto lethal = laser["lethal"];
+        if (!pos || !arena.contains(*pos) || (laser.contains("lethal") && !lethal.isBool()))
+            return false;
+        QPointF dir;
+        if (direction == "L") dir = {-1, 0};
+        else if (direction == "R") dir = {1, 0};
+        else if (direction == "U") dir = {0, -1};
+        else if (direction == "D") dir = {0, 1};
+        else return false;
+        page.lasers.append({*pos, dir, lethal.toBool(true)});
+    }
+    for (const auto &entry : object["receivers"].toArray()) {
+        const auto receiver = entry.toObject();
+        const auto rect = rectangle(receiver["rect"]);
+        const QString id = receiver["id"].toString();
+        if (!supportedLabel(id, path, chapter, "receiver ID") || id.isEmpty()
+            || rect.isEmpty() || !arena.contains(rect))
+            return false;
+        page.receivers.append({id, rect});
+    }
     for (const auto &entry : object["gates"].toArray()) {
         const auto gate = entry.toObject();
         const auto rect = rectangle(gate["rect"]);
@@ -156,16 +183,18 @@ QList<LevelData> parse(const QByteArray &json, const QString &path)
         const QRectF west(QPointF(), level.paper(Sheet::West).initial);
         if (!west.contains(QRectF(*spawn, QSizeF(playerSize, playerSize))))
             return {};
-        QSet<QString> buttonIds;
+        QSet<QString> controlIds;
         int flags = 0;
         for (const auto &page : level.pages) {
             flags += page.flag.has_value();
             for (const auto &button : page.buttons)
-                buttonIds.insert(button.id);
+                controlIds.insert(button.id);
+            for (const auto &receiver : page.receivers)
+                controlIds.insert(receiver.id);
         }
         for (const auto &page : level.pages) {
             for (const auto &gate : page.gates) {
-                if (!buttonIds.contains(gate.buttonId))
+                if (!controlIds.contains(gate.buttonId))
                     return {};
             }
         }
@@ -208,30 +237,55 @@ LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
             layout[sheetIndex(sheet)] = {QPointF(x, y), QRectF(QPointF(), size)};
     };
     if (!north.isEmpty() || !hub.isEmpty()) {
-        constexpr int rowGap = 25;
-        const int bottomHeight = qMax(west.height(), qMax(east.height(), hub.height()));
-        const int bottom = qMax(top, workArea.height() - top - bottomHeight);
+        constexpr int rowGap = 22;
+        const int bottomHeight = qMax(west.height(), qMax(east.height(), qMax(hub.height(), lens.height())));
+        const int totalHeight = (north.isEmpty() ? 0 : north.height() + rowGap) + bottomHeight;
+        const int clusterTop = qMax(top, (workArea.height() - totalHeight) / 2);
+        const int bottom = clusterTop + (north.isEmpty() ? 0 : north.height() + rowGap);
+        if (hub.isEmpty()) {
+            const int strip = west.width() + (east.isEmpty() ? 0 : east.width() + gap)
+                + (lens.isEmpty() ? 0 : lens.width() + gap);
+            const int stripX = qMax(0, (workArea.width() - strip) / 2);
+            const int eastX = stripX + west.width() + gap;
+            place(Sheet::West, west, stripX, bottom);
+            place(Sheet::East, east, eastX, bottom);
+            if (!north.isEmpty()) {
+                const int northX = east.isEmpty() ? (workArea.width() - north.width()) / 2
+                    : eastX + (east.width() - north.width()) / 2;
+                place(Sheet::North, north, qBound(0, northX, qMax(0, workArea.width() - north.width())), clusterTop);
+            }
+            if (!lens.isEmpty()) {
+                const int lensX = eastX + (east.isEmpty() ? 0 : east.width() + gap);
+                const int lensY = bottom + (bottomHeight - lens.height()) / 2;
+                place(Sheet::Lens, lens, qBound(0, lensX, qMax(0, workArea.width() - lens.width())), lensY);
+            }
+            return layout;
+        }
         const int middle = workArea.width() / 2;
         const int hubWidth = qMax(0, hub.width());
         place(Sheet::West, west, middle - hubWidth / 2 - rowGap - west.width(), bottom);
         place(Sheet::Hub, hub, middle - hubWidth / 2, bottom + bottomHeight - hub.height());
         place(Sheet::East, east, middle + hubWidth / 2 + rowGap, bottom);
-        place(Sheet::North, north, middle - north.width() / 2, top);
-        place(Sheet::Lens, lens, workArea.width() - lens.width(), top);
+        place(Sheet::North, north, middle - north.width() / 2, clusterTop);
+        place(Sheet::Lens, lens, workArea.width() - lens.width(), clusterTop);
         return layout;
     }
     const int strip = west.width() + (east.isEmpty() ? 0 : east.width() + gap)
         + (lens.isEmpty() ? 0 : lens.width() + gap);
     const int x = qMax(0, (workArea.width() - strip) / 2);
-    const int y = level.number == 7 ? qMax(0, workArea.height() - west.height() - 10)
-        : east.isEmpty() ? qMax(0, (workArea.height() - west.height()) / 2) : top;
+    const int rowHeight = qMax(west.height(), qMax(east.height(), lens.height()));
+    const bool needsFoldRoom = !east.isEmpty() && west.height() == 300 && east.height() == 300;
+    int y = qMax(top, (workArea.height() - rowHeight) / 2);
+    if (needsFoldRoom)
+        y = qMin(y, qMax(top, workArea.height() - west.height() - 124));
 
     place(Sheet::West, west, x, y);
     place(Sheet::East, east, x + west.width() + gap, y);
     if (!lens.isEmpty()) {
         const int idealX = x + west.width() + gap + (east.isEmpty() ? 0 : east.width() + gap);
         const int lensX = qBound(0, idealX, qMax(0, workArea.width() - lens.width()));
-        place(Sheet::Lens, lens, lensX, y);
+        const int lensY = y + (west.height() - lens.height()) / 2;
+        place(Sheet::Lens, lens, lensX, lensY);
     }
     return layout;
 }

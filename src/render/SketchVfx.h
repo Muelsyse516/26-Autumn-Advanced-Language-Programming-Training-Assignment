@@ -65,6 +65,8 @@ public:
     HeroMood heroMood(const WorldSimulation &world) const;
     qreal runPhase() const { return m_runPhase; }
     qreal seamFlash(const OpenSeam &seam) const;
+    qreal tutorialAlpha(int beat) const;
+    bool hasActiveTutorial() const;
 
 private:
     struct SeamGlow {
@@ -99,5 +101,12 @@ private:
     qreal m_runPhase = 0.0;
     qreal m_pushTimer = 0.0;
     qreal m_runDustAccum = 0.0;
+    bool m_tutorialEnabled = false;
+    bool m_tutWalked = false;
+    bool m_tutJumped = false;
+    bool m_tutLifted = false;
+    bool m_tutPushed = false;
+    bool m_tutStitched = false;
+    std::array<qreal, 4> m_tutorialAlpha{};
     quint32 m_rng = 0x91e10da5u;
 };

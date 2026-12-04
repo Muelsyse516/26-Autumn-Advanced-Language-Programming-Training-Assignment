@@ -92,11 +92,11 @@ namespace {
 const QSize workSize(853, 440);
 const QSize captureSize(1280, 720);
 constexpr std::array shotNames{
-    "01_crop.png", "02_lift.png", "03_fold.png", "04_suspend.png",
-    "05_windows.png", "06_scale.png", "07_mirror.png", "08_hub.png"
+    "01_crop.png", "02_fold.png", "03_windows.png",
+    "04_scale.png", "05_mirror.png", "06_hub.png"
 };
 constexpr std::array newShotNames{
-    "00_title.png", "00_chapters.png", "00_glyph_sheet.png", "08_journal.png"
+    "00_title.png", "00_chapters.png", "00_glyph_sheet.png", "06_journal.png"
 };
 
 void require(bool condition, const QString &message)
@@ -497,31 +497,20 @@ void verifySpikeBounds()
 void verifyCrop(Run &run, const QDir &directory, QTextStream &out)
 {
     run.stage(1);
-    const auto &mezzanine = run.world().level().page(Sheet::West);
-    const QRectF wall(446, 0, 18, 124);
-    const QRectF floorBoard(446, 124, 194, 16);
-    const auto &button = mezzanine.buttons.front().rect;
-    run.check(mezzanine.platforms.contains(wall) && mezzanine.platforms.contains(floorBoard)
+    const auto &westPage = run.world().level().page(Sheet::West);
+    const QRectF wall(330, 32, 16, 60);
+    const QRectF floorBoard(330, 92, 150, 16);
+    const auto &button = westPage.buttons.front().rect;
+    run.check(westPage.platforms.contains(wall) && westPage.platforms.contains(floorBoard)
               && button.left() >= wall.right() && closeTo(button.bottom(), floorBoard.top()),
-              "mezzanine wall, floor and button no longer align");
+              "Stage 1 attic wall, floor and button no longer align");
     for (const auto action : PaperWindow::cornerActions) {
         run.check(!PaperWindow::cornerButton(run.paper().size(), action).intersects(wall),
-                  "mezzanine wall overlaps a corner control");
+                  "Stage 1 attic wall overlaps a corner control");
     }
-    run.bottom(170);
-    run.walk(1, [&] { return run.player().right() >= 438; }, "could not approach mezzanine wall");
-    run.ticks(19, 0, true);
-    run.ticks(10, 1);
-    run.check(closeTo(run.player().right(), wall.left()) && run.player().bottom() < floorBoard.top(),
-              "player crossed the mezzanine wall");
-    run.ticks(55, 1);
-    tap(run.paper(), Qt::Key_Space);
-    run.step();
-    run.check(run.player().left() > wall.right() && closeTo(run.player().top(), floorBoard.bottom())
-              && !run.world().pressed("A"), "player entered mezzanine from below");
 
-    run.stage(1);
-    run.walk(1, [&] { return run.player().left() >= 107; }, "cliff approach");
+    // 1. Unassisted jump cannot climb the 114px cliff.
+    run.walk(1, [&] { return run.player().left() >= 96; }, "cliff approach");
     const qreal floor = run.player().bottom();
     qreal apex = floor;
     key(run.paper(), Qt::Key_Right, true);
@@ -531,105 +520,38 @@ void verifyCrop(Run &run, const QDir &directory, QTextStream &out)
         apex = qMin(apex, run.player().bottom());
     }
     key(run.paper(), Qt::Key_Right, false);
-    run.check(closeTo(floor - apex, 91.85) && run.player().right() <= 136 && closeTo(run.player().bottom(), 380),
-              "unassisted jump or underpass bypassed the solid cliff");
+    run.check(closeTo(floor - apex, 91.85) && run.player().right() <= 128 && closeTo(run.player().bottom(), 288),
+              "unassisted jump bypassed the Stage 1 tutorial cliff");
 
-    run.bottom(224);
-    run.check(closeTo(run.player().bottom(), 224), "window bottom did not lift player");
-    run.walk(1, [&] { return run.player().left() >= 294; }, "could not cross the cliff");
-    run.bottom(329);
-    run.ticks(55);
-    run.check(closeTo(run.player().bottom(), 329), "3px spike should be harmless");
-    run.check(run.bottom(330, true).reset == ResetReason::Spikes, "exactly 4px spike should be lethal during the sweep");
+    // 2. Lift bottom edge up to y=180 -> lifts player onto cliff & crops red spikes cleanly.
+    run.bottom(180);
+    run.check(closeTo(run.player().bottom(), 180), "window bottom did not lift player");
+    run.walk(1, [&] { return run.player().left() >= 210; }, "could not cross cliff onto bridge");
+    // Verify 3px safe vs 4px lethal spike cutoff (spikes top = 212 -> 215 safe, 216 lethal).
+    run.bottom(215);
+    run.ticks(32);
+    run.check(closeTo(run.player().bottom(), 215), "3px spike should be harmless");
+    run.check(run.bottom(216, true).reset == ResetReason::Spikes, "exactly 4px spike should be lethal during the sweep");
 
-    run.bottom(224);
-    run.walk(1, [&] { return run.player().left() >= 294; }, "could not reach cut-spike bridge");
-    run.bottom(322);
-    run.ticks(50);
-    run.check(closeTo(run.player().bottom(), 322), "extending the bottom did not release support");
-    run.walk(1, [&] { return run.player().left() >= 474; }, "failed to cross the cropped pit");
-    run.bottom(380);
-    run.ticks(34);
-    run.check(closeTo(run.player().bottom(), 360), "did not drop through the 58px opening");
-    run.ticks(36, 1);
-    run.check(run.player().right() <= 518 && !run.world().pressed("A") && !run.world().completed(),
-              "closed gate allowed entry");
+    // 3. Complete full tutorial route: lift bottom -> cross cropped pit -> blocked by Gate A -> pull right edge -> open Gate A -> stitch East -> Flag!
+    run.bottom(180);
+    run.walk(1, [&] { return run.player().left() >= 306; }, "failed to cross the cropped pit");
+    run.ticks(24, 1);
+    run.check(run.player().right() <= 342 && !run.world().pressed("A") && !run.world().completed(),
+              "closed Gate A allowed entry");
     const QPointF origin = run.origin();
-    run.drag(Sheet::West, {637, 185}, {-86, 0});
-    run.check(run.origin() == origin && closeTo(run.crate().right(), 554) && run.world().pressed("A"),
-              "right edge did not sweep the separated crate onto A");
-    const auto croppedBand = PaperWindow::cornerButton(run.paper().size(), CornerAction::Home)
-        .united(PaperWindow::cornerButton(run.paper().size(), CornerAction::Quit));
-    run.check(croppedBand.intersects(wall), "cropped band no longer crosses the wall in the intended route");
-    for (const auto action : PaperWindow::cornerActions) {
-        const QPoint center = PaperWindow::cornerButton(run.paper().size(), action).center().toPoint();
-        assertHit(run.paper(), center);
-        mouse(run.paper(), QEvent::MouseMove, run.paper().mapToGlobal(center));
-        run.check(run.paper().cursor().shape() == Qt::PointingHandCursor, "cropped corner control did not get a hit");
-        run.check(!PaperWindow::resizeEdges(run.paper().size(), center, Qt::LeftEdge | Qt::RightEdge
-                                             | Qt::TopEdge | Qt::BottomEdge),
-                  "cropped corner control center hits a resize edge");
-    }
-    run.drag(Sheet::West, {551, 185}, {86, 0});
+    run.drag(Sheet::West, {477, 160}, {-82, 0});
+    run.check(run.origin() == origin && closeTo(run.crate().right(), 398) && run.world().pressed("A"),
+              "right edge did not sweep the attic crate onto A");
+    run.drag(Sheet::West, {395, 160}, {82, 0});
+    run.walk(1, [&] { return run.player().left() >= 420; }, "could not pass through opened Gate A");
+    // Drag East left by 18px to stitch flush with West!
+    run.drag(Sheet::East, {90, 120}, {-18, 0});
+    run.check(!run.world().seams().isEmpty(), "East did not stitch with West in Stage 1 tutorial");
     run.finish();
     shot(directory, run);
-    out << "PASS Stage 1  clear controls, sealed mezzanine, jump rise " << floor - apex
-        << " px, solid cliff, live 3/4 px cutoff, bridge, drop and edge-pushed crate" << Qt::endl;
-}
-
-void liftCrate(Run &run)
-{
-    run.ticks(30, 1);
-    run.check(closeTo(run.player().bottom(), 400) && run.player().right() <= 160, "shaft floor approach failed");
-    run.ticks(44, 1, true);
-    run.check(closeTo(run.player().bottom(), 368), "could not jump out of the first-floor shaft");
-    run.walk(1, [&] { return run.player().right() >= run.crate().left() - 0.5; }, "could not reach first-floor crate");
-    run.ticks(32, 1, true);
-    run.ticks(20);
-    run.check(run.player().left() > run.crate().right(), "could not jump to far side of first-floor crate");
-    run.walk(-1, [&] { return run.crate().left() <= 88; }, "could not push crate into shaft");
-    run.ticks(25);
-    run.check(closeTo(run.player().bottom(), 400) && closeTo(run.crate().bottom(), 400), "both bodies must be in shaft");
-    run.bottom(248);
-    run.check(closeTo(run.player().bottom(), 248) && closeTo(run.crate().bottom(), 248), "elevator did not carry both bodies");
-    run.ticks(29, -1, true);
-    run.ticks(24);
-    run.check(run.player().right() < run.crate().left() && closeTo(run.player().bottom(), 248), "could not get behind lifted crate");
-    run.walk(1, [&] { return run.crate().left() >= 476; }, "could not place crate on second-floor button");
-    run.check(run.world().pressed("A"), "second-floor crate did not open gate");
-}
-
-void verifyLift(Run &run, const QDir &directory, QTextStream &out)
-{
-    run.stage(2);
-    run.ticks(30, 1);
-    run.ticks(44, 1, true);
-    run.check(closeTo(run.player().bottom(), 368), "direct jump failed to reach first floor");
-    run.walk(1, [&] { return run.player().right() >= run.crate().left() - 0.1; }, "first-floor crate approach");
-    run.ticks(42, 0, true);
-    run.check(closeTo(run.crate().bottom(), 368) && !run.world().pressed("A"), "crate bypassed the lift");
-
-    run.stage(2);
-    liftCrate(run);
-    run.bottom(238);
-    run.check(!run.world().pressed("A") && closeTo(run.crate().bottom(), 238), "over-lift did not dislodge crate and reclose gate");
-    const auto overLift = run.bottom(215, true);
-    run.check(overLift.reset == ResetReason::Crush && !run.world().pressed("A")
-              && closeTo(run.crate().left(), 420) && closeTo(run.crate().bottom(), 368),
-              "less than 32px under the third floor did not safely reset the dislodged crate");
-
-    run.stage(2);
-    liftCrate(run);
-    run.walk(-1, [&] { return run.player().left() <= 132; }, "failed to return to lift shaft");
-    run.check(run.world().pressed("A") && closeTo(run.player().bottom(), 248), "crate did not hold the gate while returning");
-    run.ticks(19, 0, true);
-    run.check(run.player().bottom() < 164, "84px reach is above the jump apex");
-    run.ticks(30, 1);
-    run.check(closeTo(run.player().bottom(), 164) && run.world().pressed("A")
-              && closeTo(run.world().paper(Sheet::West).cropRect.bottom(), 248), "third-floor jump disturbed the crate");
-    run.finish();
-    shot(directory, run);
-    out << "PASS Stage 2  first-floor crate needs lift, over-lift recloses A and y=215 safely resets, y=248 permits 84px jump and flag" << Qt::endl;
+    out << "PASS Stage 1  4-beat onboarding tutorial (jump rise " << floor - apex
+        << " px, cliff lift, 3/4 px spike cutoff, right-edge crate push, two-window stitch and flag)" << Qt::endl;
 }
 
 void verifyReverse(Run &run, int stage)
@@ -647,8 +569,8 @@ void verifyReverse(Run &run, int stage)
 
 void verifyFold(Run &run, const QDir &directory, QTextStream &out)
 {
-    verifyReverse(run, 3);
-    run.stage(3);
+    verifyReverse(run, 2);
+    run.stage(2);
     run.fold(120);
     run.walk(1, [&] {
         return run.world().seams().front().straddles(run.world().player().body);
@@ -669,7 +591,7 @@ void verifyFold(Run &run, const QDir &directory, QTextStream &out)
     run.check(run.world().crate(0).owner == Sheet::East, "partially crossed crate switched owner");
     run.check(run.drag(Sheet::East, {44, 88}, {42, 0}).seamRecovered
               && run.world().window(Sheet::East).contains(run.world().crate(0).body), "broken seam did not recover crate to East");
-    run.stage(3);
+    run.stage(2);
     run.fold(120);
     run.walk(1, [&] { return run.world().player().owner == Sheet::East && run.player().right() >= 143; },
              "could not cross into East upper floor on the solution route");
@@ -684,104 +606,36 @@ void verifyFold(Run &run, const QDir &directory, QTextStream &out)
     run.fold(0);
     run.finish();
     shot(directory, run);
-    out << "PASS Stage 3  reverse wall, interrupted player and crate seams, +120 px transport, refold and flag" << Qt::endl;
-}
-
-void suspendPosition(Run &run)
-{
-    run.stage(4);
-    run.walk(1, [&] { return run.crate().left() >= 221; }, "could not push crate beneath ceiling slot");
-    run.walk(-1, [&] { return run.player().left() <= 162; }, "could not back out of lens column");
-}
-
-void verifyWideLens(Run &run, QTextStream &out)
-{
-    suspendPosition(run);
-    auto &paper = run.paper(Sheet::Lens);
-    run.check(paper.size() == QSize(210, 308), "unexpected initial Lens size in Stage 4");
-    run.drag(Sheet::Lens, {45, paper.height() - 3}, {0, -100});
-    run.movePaper(Sheet::Lens, run.origin() + QPointF(196, 0));
-    const auto &page = run.world().level().page(Sheet::West);
-    const auto lens = run.world().window(Sheet::Lens);
-    const QRectF rightSpikes = page.spikes[1].rect;
-    run.check(paper.size() == QSize(210, 304)
-              && lens.contains(page.buttons.front().rect.translated(run.origin()))
-              && lens.intersects(rightSpikes.translated(run.origin()))
-              && lens.bottom() >= run.world().player().body.center().y(),
-              "wide Lens did not span the ceiling button, right spikes and floor-height center");
-    run.ticks(62);
-    run.check(closeTo(run.crate().top(), 0) && run.world().pressed("A"),
-              "crate did not open A before the wide Lens crossing");
-
-    ResetReason reset = ResetReason::None;
-    QRectF beforeImpact;
-    int gravityBeforeImpact = 1;
-    key(run.paper(), Qt::Key_Right, true);
-    for (int tick = 0; tick < 100 && reset == ResetReason::None && !run.world().completed(); ++tick) {
-        beforeImpact = run.player();
-        gravityBeforeImpact = run.world().player().gravityDir;
-        reset = run.step(true).reset;
-    }
-    key(run.paper(), Qt::Key_Right, false);
-    run.check(reset == ResetReason::Spikes && !run.world().completed()
-              && gravityBeforeImpact == -1
-              && beforeImpact.right() > rightSpikes.left() && beforeImpact.left() < rightSpikes.right()
-              && beforeImpact.top() >= rightSpikes.bottom() && beforeImpact.top() < rightSpikes.bottom() + 16,
-              "player did not hit the right ceiling spikes while running through the 210px Lens");
-    out << "PASS Stage 4 wide Lens guard  210x304 Lens opens A with the crate, player hits right ceiling spikes at x="
-        << beforeImpact.left() << " and respawns" << Qt::endl;
-}
-
-void verifySuspend(Run &run, const QDir &directory, QTextStream &out)
-{
-    suspendPosition(run);
-    run.lensWidth(88);
-    run.movePaper(Sheet::Lens, run.origin() + QPointF(196, 0));
-    run.ticks(62);
-    run.check(closeTo(run.crate().top(), 0) && run.world().pressed("A"), "narrow Lens did not hang crate on A");
-    run.walk(1, [&] { return run.player().left() >= 289; }, "could not reach the edge of the left platform");
-    run.ticks(57);
-    run.check(closeTo(run.player().bottom(), 306) && run.player().left() < 290, "player did not settle at pit lip");
-    const auto failedJump = run.ticks(55, 1, true, true);
-    run.check(failedJump == ResetReason::Spikes, "jump crossed the 188px uncut spike pit");
-
-    suspendPosition(run);
-    run.lensWidth(88);
-    run.movePaper(Sheet::Lens, run.origin() + QPointF(196, 0));
-    run.ticks(62);
-    run.check(run.world().pressed("A"), "narrow lens failed on retry");
-    run.walk(1, [&] { return run.player().left() >= 286; }, "could not reach bridge lip");
-    run.check(run.player().bottom() < 306 && run.world().player().gravityDir == 1,
-              "player did not lift and exit the narrow Lens");
-    run.ticks(65);
-    run.check(closeTo(run.player().bottom(), 306) && run.world().pressed("A"),
-              "player did not land at the bridge lip while the crate held A");
-    run.bottom(306);
-    run.finish();
-    shot(directory, run);
-    out << "PASS Stage 4  188px pit defeats jump, 88px Lens opens A, y=306 bridge reaches flag" << Qt::endl;
+    out << "PASS Stage 2  reverse wall, interrupted player and crate seams, +120 px transport, refold and flag" << Qt::endl;
 }
 
 void verifyGateClosure(Run &run, QTextStream &out)
 {
-    suspendPosition(run);
+    run.stage(3);
+    run.bottom(260);
+    run.walk(1, [&] { return run.crate().left() >= 245; }, "failed to push crate across bridge");
+    run.fold(120);
+    run.walk(1, [&] { return run.world().crate(0).owner == Sheet::East && run.crate().left() >= 132; },
+             "failed to push crate into East upper floor");
     run.lensWidth(88);
-    run.movePaper(Sheet::Lens, run.origin() + QPointF(196, 0));
-    run.ticks(62);
-    run.bottom(306);
-    run.walk(1, [&] { return run.player().right() > 518; }, "could not enter the open gate");
-    run.check(run.world().pressed("A") && run.player().left() < 518, "player did not overlap gate");
-    run.movePaper(Sheet::Lens, run.origin() + QPointF(560, 0));
+    run.movePaper(Sheet::Lens, {run.origin(Sheet::East).x() + 122, run.origin().y()});
+    run.ticks(61);
+    run.walk(-1, [&] { return run.world().player().owner == Sheet::West; }, "could not return to West");
+    run.fold(0);
+    run.walk(1, [&] { return run.world().player().owner == Sheet::East && run.player().right() > 148; },
+             "could not enter the open gate");
+    run.check(run.world().pressed("A") && run.player().left() < 148, "player did not overlap gate");
+    run.movePaper(Sheet::Lens, run.origin(Sheet::West));
     run.ticks(30);
-    run.check(!run.world().pressed("A") && closeTo(run.player().right(), 518),
+    run.check(!run.world().pressed("A") && closeTo(run.player().right(), 148),
               "closing gate did not return the player to the same side");
     out << "PASS gate  releasing A safely pushes the player back to the approach side" << Qt::endl;
 }
 
 void verifyWindows(Run &run, const QDir &directory, QTextStream &out)
 {
-    verifyReverse(run, 5);
-    run.stage(5);
+    verifyReverse(run, 3);
+    run.stage(3);
     const QRectF work(QPointF(), workSize);
     for (Sheet sheet : sheets) {
         if (run.world().window(sheet).isEmpty())
@@ -814,8 +668,8 @@ void verifyWindows(Run &run, const QDir &directory, QTextStream &out)
               && closeTo(run.crate().top(), 0), "refolding removed continuous lens coverage");
     run.finish();
     shot(directory, run);
-    run.check(QApplication::activeModalWidget() == nullptr, "stage 5 opened the finale journal");
-    out << "PASS Stage 5  853x440 layout, reverse wall, y=260 transport, fixed Lens through refold and flag" << Qt::endl;
+    run.check(QApplication::activeModalWidget() == nullptr, "stage 3 opened the finale journal");
+    out << "PASS Stage 3  853x440 layout, reverse wall, y=260 transport, fixed Lens through refold and flag" << Qt::endl;
 }
 
 void verifyJournal(Run &run, const Levels &levels, const QDir &directory)
@@ -826,9 +680,9 @@ void verifyJournal(Run &run, const Levels &levels, const QDir &directory)
         if (dialog && dialog->isVisible() && dialog->windowTitle() == QStringLiteral("The World in Windows"))
             journal = dialog;
     }
-    run.check(journal != nullptr, "Windows journal did not show the eight completed stages");
+    run.check(journal != nullptr, "Windows journal did not show the six completed stages");
     assertFocus(*journal);
-    assertJournal(*journal, levels, {0, 1, 2, 3, 4, 5, 6, 7}, run.game.displayScale());
+    assertJournal(*journal, levels, {0, 1, 2, 3, 4, 5}, run.game.displayScale());
     saveCapture(directory, newShotNames[3], run.game.journalPreview(captureSize));
     tap(*QApplication::focusWidget(), Qt::Key_Escape);
     assertTitle(run.game, AppScreen::TitleHome);
@@ -839,20 +693,26 @@ void verifyJournal(Run &run, const Levels &levels, const QDir &directory)
 
 void verifyScale(Run &run, const QDir &directory, QTextStream &out)
 {
-    run.stage(6);
+    run.stage(4);
     run.check(run.crop(Sheet::West, Qt::RightEdge, 452, true).reset == ResetReason::Spikes,
               "closed attic chute let the premature right crop bypass the spike");
+    run.crop(Sheet::West, Qt::BottomEdge, 368);
+    run.check(!run.world().laserSegments().isEmpty()
+              && run.ticks(20, 0, true, true) == ResetReason::Laser,
+              "uncropped red laser did not stop the floor jump");
     run.crop(Sheet::West, Qt::RightEdge, 566);
-    run.crop(Sheet::West, Qt::RightEdge, 620);
+    run.check(run.world().laserSegments().isEmpty(), "right crop did not cut off the red nozzle");
+    run.crop(Sheet::West, Qt::RightEdge, 606);
+    run.check(run.world().laserSegments().isEmpty(), "room for the crate jump exposed the nozzle");
     run.check(closeTo(run.crate(1).left(), 534) && closeTo(run.crate().left(), 528),
               "small crop did not free only the lower crate");
     run.crop(Sheet::West, Qt::BottomEdge, 370);
     // Match the ledges so a rolling crate can traverse both lips of the cropped pit.
     run.crop(Sheet::West, Qt::BottomEdge, 368);
-    run.ticks(132, 1);
+    run.walk(1, [&] { return run.player().right() >= run.crate(1).left() - 2; }, "approach lower crate");
     run.ticks(25, 1, true);
     run.ticks(25);
-    run.ticks(170, -1);
+    run.walk(-1, [&] { return run.world().pressed("B"); }, "lower crate did not open the attic chute");
     run.check(run.world().pressed("B") && !run.world().pressed("A"), "lower crate did not open the attic chute");
     run.crop(Sheet::West, Qt::RightEdge, 470);
     run.ticks(48);
@@ -879,12 +739,12 @@ void verifyScale(Run &run, const QDir &directory, QTextStream &out)
     run.ticks(15, 0, true);
     run.finish();
     shot(directory, run);
-    out << "PASS Stage 6  attic spike guard, chute to A, y=260 over-lift stop, crate-only stair and flag" << Qt::endl;
+    out << "PASS Stage 4  red laser hit and border cutoff, attic chute, crate-only stair and flag" << Qt::endl;
 }
 
 void verifyMirror(Run &run, const QDir &directory, QTextStream &out)
 {
-    run.stage(7);
+    run.stage(5);
     run.crop(Sheet::West, Qt::BottomEdge, 182);
     run.check(closeTo(run.world().paper(Sheet::West).cropRect.bottom(), 210), "West floor spikes were croppable");
     run.check(run.ticks(120, 1, true, true) == ResetReason::Spikes, "floor pit let the player jump across");
@@ -945,102 +805,73 @@ void verifyMirror(Run &run, const QDir &directory, QTextStream &out)
               "jump did not transfer vertically into East above its landing");
     run.finish();
     shot(directory, run);
-    out << "PASS Stage 7  uncroppable floor, lethal uncut ceiling, horizontal crate transfer,"
+    out << "PASS Stage 5  uncroppable floor, lethal uncut ceiling, horizontal crate transfer,"
            " Lens-held A, vertical player transfer and flag" << Qt::endl;
 }
 
 void verifyHub(Run &run, const Levels &levels, const QDir &directory, QTextStream &out)
 {
-    run.stage(8);
-    const auto hub = [&](qreal x, qreal y) { run.place(Sheet::Hub, {x, y}); };
-    const auto lift = [&](qreal bottom) { run.crop(Sheet::Hub, Qt::BottomEdge, bottom); };
-    run.place(Sheet::West, {210, 218});
-    hub(430, 226);
-    run.ticks(86, 1);
+    run.stage(6);
+    run.check(run.ticks(80, 1, false, true) == ResetReason::Spikes,
+              "Stage 6 West spike pit allowed an uncropped crossing");
+    run.check(run.crop(Sheet::West, Qt::BottomEdge, 150, true).reset == ResetReason::Laser,
+              "Stage 6 West bottom lift bypassed the uncropped red laser");
+    const auto eastBeam = [&](bool lethal) {
+        for (const auto &beam : run.world().laserSegments()) {
+            if (beam.sheet == Sheet::East && beam.lethal == lethal)
+                return std::optional(beam);
+        }
+        return std::optional<LaserSegment>();
+    };
+    const auto prepareSkylight = [&] {
+        run.crop(Sheet::West, Qt::RightEdge, 240);
+        const auto &beams = run.world().laserSegments();
+        run.check(run.world().pressed("A") && std::none_of(beams.cbegin(), beams.cend(), [](const auto &beam) {
+            return beam.sheet == Sheet::West && beam.lethal;
+        }), "Stage 6 West right crop did not cut the laser and press Button A");
+
+        run.crop(Sheet::West, Qt::BottomEdge, 150);
+        run.crop(Sheet::East, Qt::BottomEdge, 150);
+        run.place(Sheet::East, run.origin() + QPointF(240, 0));
+        const auto gold = eastBeam(false);
+        run.check(run.world().seams().size() == 1 && gold && !gold->hitReceiver && !run.world().pressed("B")
+                  && closeTo(gold->start.x(), run.origin(Sheet::East).x())
+                  && closeTo(gold->end.x(), run.origin(Sheet::East).x() + run.crate(1).left()),
+                  "Stage 6 golden laser did not cross the seam and stop at Crate 1");
+        run.walk(1, [&] { return run.world().player().owner == Sheet::East && run.player().left() >= 20; },
+                 "player did not cross the golden beam into East");
+        run.walk(1, [&] { return run.crate(1).left() >= 216; }, "could not push Crate 1 beneath the ceiling");
+        run.walk(-1, [&] { return run.player().left() <= 116; }, "could not return under the East skylight");
+        const QPointF eastOrigin = run.origin(Sheet::East);
+        run.place(Sheet::North, eastOrigin + QPointF(80, -150));
+        run.check(run.world().seams().size() == 2, "Stage 6 vertical skylight seam did not open");
+        return eastOrigin;
+    };
+    const QPointF unsafeEast = prepareSkylight();
+    run.crop(Sheet::Lens, Qt::BottomEdge, 260);
+    run.place(Sheet::Lens, unsafeEast + QPointF(86, -110));
+    run.check(run.ticks(42, 0, false, true) == ResetReason::Laser,
+              "Stage 6 unshielded skylight ascent survived the ceiling laser");
+
+    const QPointF eastOrigin = prepareSkylight();
+    run.crop(Sheet::Lens, Qt::RightEdge, 180);
+    run.crop(Sheet::Lens, Qt::BottomEdge, 260);
+    run.place(Sheet::Lens, eastOrigin + QPointF(86, -110));
+    run.ticks(42);
+    const auto red = eastBeam(true);
+    const auto gold = eastBeam(false);
+    run.check(run.world().pressed("A") && run.world().pressed("B") && gold && gold->hitReceiver
+              && closeTo(run.crate(1).top(), 0) && red
+              && closeTo(red->end.x(), eastOrigin.x() + run.crate(1).right()),
+              "Stage 6 floating crate did not shield the red beam and clear Receiver B");
+    run.check(run.world().player().owner == Sheet::North && run.player().bottom() <= 124,
+              "Stage 6 anti-gravity skylight launch did not carry player into North");
+    run.ticks(24, 1);
     run.ticks(24);
-    run.check(run.world().player().owner == Sheet::Hub && closeTo(run.player().bottom(), 200),
-              "player did not enter the Hub lift shaft");
-    run.ticks(22, 0, true);
-    run.check(run.player().bottom() > 68, "jump from the unraised shaft reached the upper shelf");
-    run.ticks(24);
-    lift(68);
-    run.check(closeTo(run.player().bottom(), 68), "Hub bottom failed to lift the player");
-    hub(141, 76);
-    run.ticks(42, 1);
-    run.ticks(48, 1, true);
-    run.check(run.world().player().owner == Sheet::North && closeTo(run.player().right(), 72)
-              && !run.world().pressed("B") && !run.world().completed(), "North allowed a jump past closed Gate B");
-    run.ticks(31, -1);
-
-    // Approach the upper crate from the left. The short ceiling limits a jump across the spike from the right.
-    hub(50, 150);
-    run.ticks(20, 1);
-    hub(30, 224);
-    run.ticks(14, 1, true);
-    run.check(run.world().player().owner == Sheet::West && closeTo(run.player().bottom(), 42),
-              "upper left dock did not put the player on the crate");
-    run.ticks(26);
-    run.ticks(9, 1);
-    run.ticks(20);
-    run.ticks(39, -1);
-    run.check(run.world().crate(0).owner == Sheet::Hub, "upper crate did not enter Hub on the left seam");
-    hub(30, 332);
-    run.ticks(5, 0, true);
-    run.ticks(24, -1);
-    run.ticks(20);
-    run.ticks(98, 1);
-    run.check(run.world().crate(0).owner == Sheet::West && run.world().pressed("A"),
-              "first crate did not hold A on West's ground floor");
-
-    run.ticks(66, -1);
-    run.place(Sheet::East, {610, 218});
-    hub(430, 332);
-    run.check(run.world().seams().size() == 2, "Hub did not stitch to both side neighbors");
-    run.ticks(48, 1);
-    run.check(run.world().player().owner == Sheet::East, "player did not cross both side docks into East");
-    run.place(Sheet::East, {610, 12});
-    hub(673, 222);
-    lift(200);
-    run.ticks(45, 1);
-    run.ticks(45);
-    run.check(run.world().crate(1).owner == Sheet::Hub && closeTo(run.crate(1).bottom(), 200),
-              "East's bottom opening did not transfer its crate to Hub");
-    run.ticks(10, 1);
-    run.ticks(35);
-    run.ticks(12, 1);
-    lift(68);
-    hub(430, 224);
-    run.ticks(78, -1);
-    run.check(run.world().crate(1).owner == Sheet::West && run.world().pressed("B"),
-              "lifted second crate did not hold B on West's upper floor");
-
-    run.ticks(25, 1);
-    hub(141, 76);
-    run.ticks(65, 1);
-    run.check(run.world().player().owner == Sheet::North && closeTo(run.player().right(), 112)
-              && !run.world().pressed("C") && !run.world().completed(), "North allowed access with only B open");
-    run.ticks(43, -1);
-    hub(430, 332);
-    run.ticks(40, -1);
-    run.ticks(5, 0, true);
-    run.ticks(24, -1);
-    run.ticks(20);
-    run.ticks(94, 1);
-    run.check(run.world().crate(0).owner == Sheet::Hub && !run.world().pressed("A"),
-              "first crate could not be reclaimed for the upper chute");
-    lift(90);
-    run.place(Sheet::East, {610, 220});
-    hub(654, 130);
-    run.ticks(40);
-    run.check(run.world().crate(0).owner == Sheet::East && run.world().pressed("C") && run.world().pressed("B"),
-              "Hub's bottom opening did not land the first crate on East's C");
-    lift(68);
-    hub(141, 76);
     run.finish();
     shot(directory, run);
     verifyJournal(run, levels, directory);
-    out << "PASS Stage 8  four playable windows, dual side seams, lift, two vertical drops,"
-           " independent gate guards, flag and eight-stage journal" << Qt::endl;
+    out << "PASS Stage 6  red laser cutoff, gold signal across seam, floating crate shield, skylight and 6/6 journal" << Qt::endl;
 }
 
 void verifyLayout(const Levels &levels)
@@ -1054,13 +885,13 @@ void verifyLayout(const Levels &levels)
                 if (!level.paper(sheet).enabled())
                     continue;
                 require(area.contains(paper), "initial paper outside work area");
-                if (level.number >= 6) {
+                if (level.number >= 4) {
                     for (Sheet other : sheets)
                         require(sheet == other || !paper.intersects(layout[sheetIndex(other)].worldRect()),
                                 "new chapter starts with overlapping paper");
                 }
             }
-            if (level.number == 3 || level.number == 5) {
+            if (level.number == 2 || level.number == 3) {
                 auto &east = layout[sheetIndex(Sheet::East)];
                 const auto &west = layout[sheetIndex(Sheet::West)];
                 east.worldOrigin = west.worldOrigin + QPointF(west.cropRect.width() + 2, 120);
@@ -1166,23 +997,23 @@ void verifyControls(Run &run, QTextStream &out)
             }
         }
     }
-    run.stage(7);
+    run.stage(5);
     run.drag(Sheet::West, {55, 3}, {0, 24});
     run.check(closeTo(run.world().paper(Sheet::West).cropRect.top(), 24),
-              "Stage 07 top resize grip did not move the crop edge");
-    run.stage(8);
-    run.place(Sheet::West, {50, 200});
-    run.place(Sheet::Hub, {0, 0});
-    run.place(Sheet::East, {300, 0});
-    auto hub = run.game.requestedPaper(Sheet::Hub);
-    hub.worldOrigin = {287, 221};
-    run.game.requestPaper(Sheet::Hub, hub, true);
+              "Stage 05 top resize grip did not move the crop edge");
+    run.stage(6);
+    run.place(Sheet::East, {520, 210});
+    run.place(Sheet::West, {40, 190});
+    run.place(Sheet::North, {420, 40});
+    auto eastState = run.game.requestedPaper(Sheet::East);
+    eastState.worldOrigin = {374, 202};
+    run.game.requestPaper(Sheet::East, eastState, true);
     run.step();
-    run.check(run.world().window(Sheet::Hub).topLeft() == QPointF(270, 210)
-              && run.world().seams().size() == 2, "Hub failed to snap independently on both axes");
+    run.check(run.world().window(Sheet::East).topLeft() == QPointF(360, 190)
+              && run.world().seams().size() == 2, "East failed to snap independently on both axes");
     const auto corner = [&](CornerAction action) { return PaperWindow::cornerButton(run.paper().size(), action).center().toPoint(); };
     for (int chapter = 1; chapter <= stageCount; ++chapter) {
-        run.stage(8);
+        run.stage(6);
         const auto action = static_cast<CornerAction>(static_cast<int>(CornerAction::Stage1) + chapter - 1);
         run.drag(Sheet::West, corner(action), {});
         run.check(run.world().level().number == chapter, "chapter button failed on 220px West");
@@ -1192,14 +1023,14 @@ void verifyControls(Run &run, QTextStream &out)
     const auto before = run.world().paper(Sheet::West);
     const auto initialCrate = run.crate();
     const auto initialPlayer = run.player();
-    run.drag(Sheet::West, {64, 83}, {32, 13});
-    run.check(run.origin() == before.worldOrigin + QPointF(32, 13)
+    run.drag(Sheet::West, {64, 83}, {-32, 13});
+    run.check(run.origin() == before.worldOrigin + QPointF(-32, 13)
               && run.world().paper(Sheet::West).cropRect == before.cropRect
               && run.crate() == initialCrate && run.player() == initialPlayer, "whole paper drag was not rigid");
-    run.drag(Sheet::West, {3, 3}, {12, 15});
-    run.check(run.origin() == before.worldOrigin + QPointF(32, 13)
-              && run.world().paper(Sheet::West).cropRect.topLeft() == QPointF(12, 15),
-              "top-left drag did not keep the world origin anchored");
+    run.drag(Sheet::West, {477, 317}, {-20, -24});
+    run.check(run.origin() == before.worldOrigin + QPointF(-32, 13)
+              && run.world().paper(Sheet::West).cropRect.size() == QSizeF(460, 296),
+              "bottom-right drag did not keep the world origin anchored");
     tap(run.paper(), Qt::Key_R);
     run.check(run.origin() == before.worldOrigin && run.world().paper(Sheet::West).cropRect == before.cropRect,
               "keyboard reset did not restore the layout");
@@ -1246,13 +1077,13 @@ void verifyControls(Run &run, QTextStream &out)
 
 void verifyCropLabels(Run &run, QTextStream &out)
 {
-    const std::array cropSizes{QSize(640, 380), QSize(640, 224), QSize(640, 322), QSize(554, 224)};
+    const std::array cropSizes{QSize(480, 320), QSize(480, 180), QSize(480, 212), QSize(398, 180)};
     for (const auto size : cropSizes) {
         run.stage(1);
-        if (size.height() != 380)
+        if (size.height() != 320)
             run.bottom(size.height());
-        if (size.width() != 640)
-            run.drag(Sheet::West, {637, 185}, {size.width() - 640, 0});
+        if (size.width() != 480)
+            run.drag(Sheet::West, {477, 160}, {size.width() - 480, 0});
         const auto visible = run.world().paper(Sheet::West).cropRect;
         require(visible == QRectF(QPointF(), size), "crop did not reach the specified right and bottom edges");
         TextAudit device(size);
@@ -1261,25 +1092,26 @@ void verifyCropLabels(Run &run, QTextStream &out)
         SketchPainter::paint(painter, Sheet::West, run.world().window(Sheet::West), run.world());
         painter.end();
         const QString scene = QStringLiteral("stage 1 at %1x%2").arg(size.width()).arg(size.height());
-        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "7", "8", "R",
-                             QStringLiteral("♪"), QStringLiteral("×"), QStringLiteral("01  裁切世界")};
+        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "R",
+                             QStringLiteral("♪"), QStringLiteral("×"), QStringLiteral("01")};
         assertPainted(device, drawn, expected, scene);
         for (const auto &record : drawn.records())
             require(visible.contains(record.inkBounds), scene + " clipped label " + record.text);
     }
-    for (const int width : {640, 600, 554, 300, 220}) {
-        const QSizeF size(width, 224);
-        int x = width - 8 - 156;
+    for (const int width : {480, 440, 398, 300, 220}) {
+        const QSizeF size(width, 180);
+        constexpr int controlsWidth = PaperWindow::buttonCount * 12;
+        int x = width - 8 - controlsWidth;
         for (const auto action : PaperWindow::cornerActions) {
             require(PaperWindow::cornerButton(size, action) == QRectF(x, 7, 12, 18),
                     "corner control dimensions or spacing changed");
             x += 12;
         }
-        require(SketchPainter::levelHeadingRect(size).right() <= width - 8 - 156,
+        require(SketchPainter::levelHeadingRect(size).right() <= width - 8 - controlsWidth,
                 "chapter heading overlaps the corner controls");
     }
-    out << "PASS crop labels  only the chapter heading and 13 corner controls at 640x380, 640x224, 640x322 and 554x224;"
-           " label ink stays on the paper and all thirteen controls keep their spacing" << Qt::endl;
+    out << "PASS crop labels  only the stage number and 11 corner controls at 480x320, 480x180, 480x212 and 398x180;"
+           " label ink stays on the paper and all eleven controls keep their spacing" << Qt::endl;
 }
 
 void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
@@ -1314,6 +1146,9 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     const auto first = pixels();
     await([&] { return pixels() != first; }, "live diorama did not animate");
     const auto before = title.pos();
+    // Clicking inside the diorama pokes the hero without dragging the title window!
+    click(title, title.dioramaRect().center().toPoint());
+    require(title.pokeCount() == 1 && title.pos() == before, "diorama poke failed or moved the title window");
     const QPoint grabLocal(qRound(275 * scale), qRound(351 * scale));
     const auto grab = title.mapToGlobal(grabLocal);
     const QPoint offset(27, 16);
@@ -1338,10 +1173,10 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     tap(title, Qt::Key_Up);
     tap(title, Qt::Key_Space);
     assertTitle(game, AppScreen::TitleChapters);
-    titleClick(2);
+    titleClick(1);
     assertFocus(west);
-    require(game.screen() == AppScreen::Playing && game.world().level().number == 3
-            && !title.isVisible() && east.isVisible() && game.physicsRunning(), "chapter 3 did not open its two papers");
+    require(game.screen() == AppScreen::Playing && game.world().level().number == 2
+            && !title.isVisible() && east.isVisible() && game.physicsRunning(), "chapter 2 did not open its two papers");
 
     const QPointF eastBefore = game.world().paper(Sheet::East).worldOrigin;
     const QPoint eastLocal(qRound(44 * scale), qRound(88 * scale));
@@ -1397,7 +1232,7 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     assertTitle(game, AppScreen::TitleChapters);
     titleClick(0);
     assertFocus(west);
-    require(game.world().level().number == 1 && !east.isVisible() && !title.isVisible(),
+    require(game.world().level().number == 1 && east.isVisible() && !title.isVisible(),
             "chapter 1 did not replace the paused session");
     for (int chapter = 0; chapter < stageCount; ++chapter) {
         tap(west, Qt::Key_Escape);
@@ -1411,20 +1246,21 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     assertTitle(game, AppScreen::TitleHome);
     titleClick(1);
     tap(title, Qt::Key_Right);
-    for (int row = 0; row < 3; ++row)
+    for (int row = 0; row < 2; ++row)
         tap(title, Qt::Key_Down);
     tap(title, Qt::Key_Return);
-    require(game.world().level().number == stageCount, "keyboard grid navigation missed Stage 08");
+    require(game.world().level().number == stageCount, "keyboard grid navigation missed Stage 06");
     out << "PASS title  focused default launch, 580x380 framing, drag, live animation, mouse and keyboard chapter"
-           " navigation, Esc pause, stage 3 state/focus/clock resume, Home control and stage 1" << Qt::endl;
+           " navigation, Esc pause, stage 2 state/focus/clock resume, Home control and stage 1" << Qt::endl;
 }
 
 void verifyCompletionNavigation(Levels levels, QTextStream &out)
 {
     // Flags beside the spawn make the delayed transition and journal repeatable with a live timer.
-    levels.stages[0].pages[sheetIndex(Sheet::West)].flag = QPointF(62, 380);
-    levels.stages[7].pages[sheetIndex(Sheet::West)].flag = QPointF(36, 182);
-    levels.stages[7].pages[sheetIndex(Sheet::North)].flag.reset();
+    levels.stages[0].pages[sheetIndex(Sheet::West)].flag = QPointF(62, 288);
+    levels.stages[0].pages[sheetIndex(Sheet::East)].flag.reset();
+    levels.stages[5].pages[sheetIndex(Sheet::West)].flag = QPointF(44, 202);
+    levels.stages[5].pages[sheetIndex(Sheet::North)].flag.reset();
     GameController game(levels);
     game.start();
     auto &title = game.titleWindow();
@@ -1447,7 +1283,7 @@ void verifyCompletionNavigation(Levels levels, QTextStream &out)
     choose(1);
     require(game.world().level().number == 2, "could not start the next chapter after a completed pause");
     assertFocus(west);
-    click(west, west.widgetCornerButton(CornerAction::Stage8).center().toPoint());
+    click(west, west.widgetCornerButton(CornerAction::Stage6).center().toPoint());
 
     const auto journalButton = [&](const QString &label, bool keyboard) {
         QDialog *journal = nullptr;
@@ -1456,7 +1292,7 @@ void verifyCompletionNavigation(Levels levels, QTextStream &out)
             return journal && journal->isVisible();
         }, "finale did not activate the journal");
         assertFocus(*journal);
-        assertJournal(*journal, levels, {0, 7}, game.displayScale());
+        assertJournal(*journal, levels, {0, 5}, game.displayScale());
         QAbstractButton *action = nullptr;
         const auto buttons = journal->findChildren<QAbstractButton *>();
         for (auto *button : buttons) {
@@ -1482,13 +1318,13 @@ void verifyCompletionNavigation(Levels levels, QTextStream &out)
     };
     for (const bool keyboard : {false, true}) {
         if (keyboard)
-            click(west, west.widgetCornerButton(CornerAction::Stage8).center().toPoint());
+            click(west, west.widgetCornerButton(CornerAction::Stage6).center().toPoint());
         journalButton(QStringLiteral("返回主页"), keyboard);
         assertTitle(game, AppScreen::TitleHome);
         choose(1);
         assertTitle(game, AppScreen::TitleChapters);
-        require(title.chapterFinished(7), "stage 8 completion was not recorded");
-        choose(7);
+        require(title.chapterFinished(5), "stage 6 completion was not recorded");
+        choose(5);
         journalButton(QStringLiteral("再玩一次"), keyboard);
         require(game.screen() == AppScreen::Playing && game.world().level().number == 1
                 && !title.isVisible() && game.physicsRunning(), "Replay did not restart from stage 1");
@@ -1528,19 +1364,16 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
             painter.end();
             QStringList expected;
             if (!isLens(sheet) && sheet == Sheet::West) {
-                expected << QStringLiteral("⌂") << "1" << "2" << "3" << "4" << "5" << "6" << "7" << "8"
-                         << "R" << QStringLiteral("♪") << QStringLiteral("×");
-                QString heading = QStringLiteral("%1").arg(level.number, 2, 10, QLatin1Char('0'));
-                if (SketchPainter::levelHeadingRect(content.size()).width() >= 92)
-                    heading += "  " + level.title.section(QStringLiteral(" · "), 0, 0);
-                expected << heading;
+                expected << QStringLiteral("⌂") << "1" << "2" << "3" << "4" << "5" << "6"
+                         << "R" << QStringLiteral("♪") << QStringLiteral("×")
+                         << QStringLiteral("%1").arg(level.number, 2, 10, QLatin1Char('0'));
             }
             assertPainted(device, ink, expected, QStringLiteral("stage %1 sheet %2")
                           .arg(level.number).arg(sheetIndex(sheet)));
         }
     }
 
-    const auto &level = levels.stages[4];
+    const auto &level = levels.stages[2];
     WorldSimulation narrow;
     narrow.start(level, placeLevel(level, workSize));
     RenderCache hudAuditCache;
@@ -1552,9 +1385,8 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
         Handwriting::Audit ink(&painter);
         SketchPainter::paint(painter, Sheet::West, content, narrow, {}, nullptr, {}, false, false, &hudAuditCache);
         painter.end();
-        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "7", "8", "R",
-                             QStringLiteral("♪"), QStringLiteral("×")};
-        expected << (width < 278 ? QStringLiteral("05") : QStringLiteral("05  终幕"));
+        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "R",
+                             QStringLiteral("♪"), QStringLiteral("×"), QStringLiteral("03")};
         assertPainted(device, ink, expected, QStringLiteral("West width %1").arg(width));
         const auto heading = ink.records().last().inkBounds;
         require(SketchPainter::levelHeadingRect(content.size()).adjusted(-0.001, -0.001, 0.001, 0.001)
@@ -1569,7 +1401,7 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
                     "control ink overlaps at narrow West width");
         }
     }
-    out << "PASS painter  eight chapter headings, mute pill, label-free buttons, gates and secondary sheets, no control overlap" << Qt::endl;
+    out << "PASS painter  six stage numbers, receiver labels, mute pill and control spacing" << Qt::endl;
 }
 
 void verifyPaintedCover(const Levels &levels, QTextStream &out)
@@ -1586,31 +1418,31 @@ void verifyPaintedCover(const Levels &levels, QTextStream &out)
         painter.end();
         assertPainted(device, ink, {"The World in", "Windows",
                       canResume ? QStringLiteral("继续游戏") : QStringLiteral("开始游戏"),
-                      QStringLiteral("选择关卡"), QStringLiteral("退出"), QStringLiteral("♪")}, "cover");
+                      QStringLiteral("选择关卡"), QStringLiteral("退出"), QStringLiteral("0/6"), QStringLiteral("♪")}, "cover");
         require(ink.records()[0].inkBounds.bottom() < ink.records()[1].inkBounds.top()
                 && ink.records()[1].inkBounds.bottom() < title.logicalButtonRect(0).top(),
                 "the two cover lines overlap or intersect navigation");
         require(title.buttonCount() == 3, "the cover must offer three buttons");
         for (int i = 0; i < title.buttonCount(); ++i) {
             const auto button = title.logicalButtonRect(i);
-            require(logicalPaper.contains(button) && button.contains(ink.records()[i + 2].inkBounds)
+            const auto visual = title.highlightedButton() == i ? button.translated(4.0, 0.0) : button;
+            require(logicalPaper.contains(visual) && visual.contains(ink.records()[i + 2].inkBounds)
                     && (i == 0 || !button.intersects(title.logicalButtonRect(i - 1))),
                     "cover buttons or lettering overlap or leave the paper");
         }
         require(title.logicalMuteButtonRect().contains(ink.records().last().inkBounds),
                 "cover mute glyph left its button");
     }
-    title.setPage(true, false, {0, 7});
+    title.setPage(true, false, {0, 5});
     TextAudit device(TitleWindow::logicalSize());
     QPainter painter(&device);
     Handwriting::Audit ink(&painter);
     SketchPainter::paintTitle(painter, title, 0);
     painter.end();
-    QStringList expected{QStringLiteral("关卡手账"), QStringLiteral("2/8"), QStringLiteral("♪")};
+    QStringList expected{QStringLiteral("关卡手账"), QStringLiteral("2/6"), QStringLiteral("♪")};
     for (qsizetype i = 0; i < levels.stages.size(); ++i) {
         expected << QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0'));
-        expected << levels.stages[i].title.split(QStringLiteral(" · "));
-        if (i == 0 || i == 7)
+        if (i == 0 || i == 5)
             expected << QStringLiteral("✓");
     }
     expected << QStringLiteral("← 返回");
@@ -1621,7 +1453,7 @@ void verifyPaintedCover(const Levels &levels, QTextStream &out)
         require(logicalPaper.contains(button), "chapter target exceeds the title paper");
         for (int j = 0; j < i; ++j)
             require(!button.intersects(title.logicalButtonRect(j)), "chapter targets overlap");
-        const int labels = i == stageCount ? 1 : title.chapterFinished(i) ? 4 : 3;
+        const int labels = i == stageCount ? 1 : title.chapterFinished(i) ? 2 : 1;
         QRectF previous;
         for (int j = 0; j < labels; ++j) {
             const auto bounds = ink.records()[record++].inkBounds;
@@ -1637,7 +1469,7 @@ void verifyRepertoire(const QDir &directory, QTextStream &out)
     const QString expected = QStringLiteral(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789←→↑↓/·—…[]()×✓○⌂♪ "
         "开始游戏继续选择关卡退出手账教程返回裁切世界竖井升降机折纸大楼悬顶之重终幕"
-        "空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘");
+        "空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘拖动右合拼");
     require(SketchPainter::supportsInterface() && Handwriting::repertoire() == expected
             && !Handwriting::isSupported(u"XYZ?") && !Handwriting::isSupported(u"\n"),
             "required characters, UI copy or missing-glyph rejection failed");
@@ -1797,9 +1629,20 @@ void verifyStepBatches(const Levels &levels, const QList<RecordedStep> &steps, Q
                 for (const Sheet sheet : sheets) {
                     require(world.paper(sheet).worldOrigin == reference.paper(sheet).worldOrigin
                             && world.paper(sheet).cropRect == reference.paper(sheet).cropRect, label + " crop differs");
-                    for (const auto &button : world.level().page(sheet).buttons)
-                        require(world.pressed(button.id) == reference.pressed(button.id), label + " button differs");
+                    if (!isLens(sheet)) {
+                        for (const auto &button : world.level().page(sheet).buttons)
+                            require(world.pressed(button.id) == reference.pressed(button.id), label + " button differs");
+                        for (const auto &receiver : world.level().page(sheet).receivers)
+                            require(world.pressed(receiver.id) == reference.pressed(receiver.id), label + " receiver differs");
+                    }
                 }
+                require(world.laserSegments().size() == reference.laserSegments().size(), label + " laser count differs");
+                const auto beamValues = [](const LaserSegment &beam) {
+                    return std::tie(beam.sheet, beam.start, beam.end, beam.lethal, beam.hitReceiver);
+                };
+                for (qsizetype i = 0; i < world.laserSegments().size(); ++i)
+                    require(beamValues(world.laserSegments()[i]) == beamValues(reference.laserSegments()[i]),
+                            label + " laser segment differs");
                 require(world.seams().size() == reference.seams().size(), label + " seam count differs");
                 for (qsizetype i = 0; i < world.seams().size(); ++i) {
                     const auto &a = world.seams()[i];
@@ -1857,31 +1700,44 @@ void verifyRasterCache(const Levels &levels, QTextStream &out)
         state.cropRect = resizeCrop(state.cropRect, game.world().level().paper(sheet), edge, delta);
         game.requestPaper(sheet, state, false);
     };
-    for (const int stage : {1, 3, 4, 8}) {
+    for (const int stage : {1, 2, 3, 4, 6}) {
         game.selectStage(stage - 1);
         ControllerVerification::playStageEffects(game);
         std::array<QImage, sheets.size()> previous;
         std::array<PaperPaintState, sheets.size()> paintState;
         std::array<QRectF, sheets.size()> previousCrop;
         for (int frame = 0; frame < 32; ++frame) {
-            if (stage == 1 && frame == 5) crop(Sheet::West, Qt::BottomEdge, 224);
-            if (stage == 1 && frame == 8) crop(Sheet::West, Qt::BottomEdge, 322);
-            if (stage == 1 && frame == 12) crop(Sheet::West, Qt::RightEdge, 554);
-            if (stage == 1 && frame == 13) crop(Sheet::West, Qt::BottomEdge, 224);
+            if (stage == 1 && frame == 5) crop(Sheet::West, Qt::BottomEdge, 180);
+            if (stage == 1 && frame == 8) crop(Sheet::West, Qt::BottomEdge, 212);
+            if (stage == 1 && frame == 12) crop(Sheet::West, Qt::RightEdge, 398);
+            if (stage == 1 && frame == 13) crop(Sheet::West, Qt::BottomEdge, 180);
             if (stage == 1 && frame == 18) {
                 auto west = game.requestedPaper(Sheet::West);
                 west.cropRect.translate(3, 4);
                 game.requestPaper(Sheet::West, west, false);
             }
-            if (stage == 3 && frame == 10) {
+            if (stage == 2 && frame == 10) {
                 auto east = game.requestedPaper(Sheet::East);
                 east.worldOrigin += QPointF(-34, 25);
                 game.requestPaper(Sheet::East, east, true);
             }
-            if (stage == 4 && frame == 8) crop(Sheet::Lens, Qt::RightEdge, 88);
-            if (stage == 4 && frame == 12) crop(Sheet::Lens, Qt::RightEdge, 210);
-            if (stage == 8 && frame == 9) crop(Sheet::Hub, Qt::BottomEdge, 68);
-            if (stage == 8 && frame == 14) crop(Sheet::Hub, Qt::BottomEdge, 200);
+            if (stage == 3 && frame == 8) crop(Sheet::Lens, Qt::RightEdge, 88);
+            if (stage == 3 && frame == 12) crop(Sheet::Lens, Qt::RightEdge, 210);
+            if (stage == 4 && frame == 10) crop(Sheet::West, Qt::RightEdge, 566);
+            if (stage == 6 && frame == 5) crop(Sheet::West, Qt::RightEdge, 240);
+            if (stage == 6 && frame == 6) crop(Sheet::West, Qt::BottomEdge, 150);
+            if (stage == 6 && frame == 9) crop(Sheet::East, Qt::BottomEdge, 150);
+            if (stage == 6 && (frame == 11 || frame == 26)) {
+                auto east = game.requestedPaper(Sheet::East);
+                east.worldOrigin = game.world().window(Sheet::West).topRight() + QPointF(frame == 11 ? 0 : 30, 0);
+                game.requestPaper(Sheet::East, east, false);
+            }
+            if (stage == 6 && frame == 12) crop(Sheet::Lens, Qt::RightEdge, 220);
+            if (stage == 6 && frame == 13) {
+                auto lens = game.requestedPaper(Sheet::Lens);
+                lens.worldOrigin = game.world().window(Sheet::East).topLeft() + QPointF(155, -65);
+                game.requestPaper(Sheet::Lens, lens, false);
+            }
             if (frame == 3) game.keyChanged(Qt::Key_Right, true, false);
             if (frame == 7) game.keyChanged(Qt::Key_Space, true, false);
             if (frame == 24) game.keyChanged(Qt::Key_Right, false, false);
@@ -2115,24 +1971,22 @@ void renderWorkload(GameController &game, const PerfScenario &scene, int frame, 
             key(game.window(Sheet::West), right ? Qt::Key_Right : Qt::Key_Left, true);
         }
         if (scene.interactive) {
-            constexpr std::array<QSize, 5> sizes{{{640, 380}, {640, 224}, {640, 322}, {554, 224}, {640, 380}}};
+            constexpr std::array<QSize, 5> sizes{{{480, 320}, {480, 180}, {480, 212}, {398, 180}, {480, 320}}};
             const int leg = frame / 45 % 4;
             const qreal t = qreal(frame % 45) / 45;
             resize(Sheet::West, qRound(sizes[leg].width() * (1 - t) + sizes[leg + 1].width() * t),
                    qRound(sizes[leg].height() * (1 - t) + sizes[leg + 1].height() * t));
         }
-    } else if (scene.stage == 3 && scene.interactive) {
+    } else if (scene.stage == 2 && scene.interactive) {
         move(Sheet::West, initial[sheetIndex(Sheet::West)].worldRect().topLeft() + QPointF(0, qRound(sweep(frame, 61) * 30)));
         const auto west = game.requestedPaper(Sheet::West).worldRect();
         move(Sheet::East, {west.right() + qRound(sweep(frame, 89) * 26),
                            west.top() + qRound(sweep(frame, 79) * 120)});
-    } else if (scene.stage == 4 && scene.interactive) {
+    } else if (scene.stage == 3 && scene.interactive) {
         resize(Sheet::Lens, 88 + qRound(sweep(frame, 60) * 122), initial[sheetIndex(Sheet::Lens)].cropRect.height());
-    } else if (scene.stage == 8 && scene.interactive) {
-        move(Sheet::West, {210, 218});
-        move(Sheet::East, {610, 218});
-        move(Sheet::Hub, {430, 226.0 + qRound(sweep(frame, 111) * 106)});
-        resize(Sheet::Hub, initial[sheetIndex(Sheet::Hub)].cropRect.width(), 68 + qRound(sweep(frame, 50) * 132));
+    } else if (scene.stage == 6 && scene.interactive) {
+        resize(Sheet::East, 300, 150 + qRound(sweep(frame, 50) * 80));
+        resize(Sheet::Lens, 110 + qRound(sweep(frame, 60) * 110), 220);
     }
 }
 
@@ -2277,7 +2131,7 @@ bool logPerf(const PerfScenario &scene, const PerfResult &result, bool reference
         && interval99 <= 20'000'000 && maxGap <= 33'300'000
         && result.cache.peakBytes <= 64 * 1024 * 1024
         && (scene.stage != 1 || !scene.interactive || (misses(RenderLayer::Grain) == 0 && misses(RenderLayer::Terrain) == 0))
-        && (scene.stage != 4 || !scene.interactive || (!lensPaint.isEmpty() && lens95 < 2'000'000));
+        && (scene.stage != 3 || !scene.interactive || (!lensPaint.isEmpty() && lens95 < 2'000'000));
 }
 
 void verifyRenderPerf(const Levels &levels, QTextStream &out)
@@ -2338,9 +2192,9 @@ void verifyRenderPerf(const Levels &levels, QTextStream &out)
     }
     constexpr std::array scenes{
         PerfScenario{"01 run+jump", 1, false}, PerfScenario{"01 continuous crop", 1, true},
-        PerfScenario{"03 steady", 3, false}, PerfScenario{"03 two-window drag", 3, true},
-        PerfScenario{"04 steady", 4, false}, PerfScenario{"04 Lens resize", 4, true},
-        PerfScenario{"08 steady", 8, false}, PerfScenario{"08 Hub crop+seams", 8, true},
+        PerfScenario{"02 steady", 2, false}, PerfScenario{"02 two-window drag", 2, true},
+        PerfScenario{"03 steady", 3, false}, PerfScenario{"03 Lens resize", 3, true},
+        PerfScenario{"06 steady", 6, false}, PerfScenario{"06 Hub crop+seams", 6, true},
         PerfScenario{"Title drag with Mat", 0, true}, PerfScenario{"Chapters switching with Mat", -1, true}
     };
     QStringList failures;
@@ -2363,7 +2217,7 @@ void verifyRenderPerf(const Levels &levels, QTextStream &out)
     out << "PASS render perf  120 warm + 600 sampled native frames per scene, paint and cadence within budget" << Qt::endl;
 }
 
-int verify(const QString &destination)
+int verify(const QString &destination, bool runPerf = true)
 {
     const QDir directory(destination);
     QFile log(directory.filePath(QStringLiteral("verify.log")));
@@ -2412,7 +2266,7 @@ int verify(const QString &destination)
     test("audio and vfx", [&] {
         require(SoundEngine::selfTest(), "SoundEngine multi-voice synthesis or mixer self-test failed");
         WorldSimulation world;
-        world.start(levels.stages[2], placeLevel(levels.stages[2], workSize));
+        world.start(levels.stages[1], placeLevel(levels.stages[1], workSize));
         SketchVfx vfx;
         vfx.resetForStage(world, true);
         require(vfx.pageTurnProgress() > 0.9 && vfx.bannerAlpha() <= 0.05, "initial stage transition state wrong");
@@ -2423,8 +2277,8 @@ int verify(const QString &destination)
                     world.player().gravityDir, {}, {}, {});
         require(!vfx.particles().isEmpty() && vfx.bannerAlpha() > 0.0,
                 "SketchVfx did not spawn jump dust/scrap particles or advance stage banner");
-        // Stage 3 starts with West and East separated by 34px (< 52px preview range), so nearSeams must trigger!
-        require(!vfx.nearSeams().isEmpty(), "SketchVfx did not detect proximity seam preview on Stage 3");
+        // Stage 2 starts with West and East separated by 18px (< 52px preview range), so nearSeams must trigger!
+        require(!vfx.nearSeams().isEmpty(), "SketchVfx did not detect proximity seam preview on Stage 2");
         out << "PASS audio+vfx  14 synthesized SFX cues, multi-voice mixer, page-turn/banner and seam proximity preview verified" << Qt::endl;
     });
     test("painted labels", [&] { verifyPaintedLabels(levels, out); });
@@ -2439,15 +2293,12 @@ int verify(const QString &destination)
         run.recordSteps = true;
         test("stage 1 crop labels", [&] { verifyCropLabels(run, out); });
         test("Stage 1", [&] { verifyCrop(run, directory, out); });
-        test("Stage 2", [&] { verifyLift(run, directory, out); });
-        test("Stage 3", [&] { verifyFold(run, directory, out); });
-        test("Stage 4 narrow route", [&] { verifySuspend(run, directory, out); });
+        test("Stage 2", [&] { verifyFold(run, directory, out); });
+        test("Stage 3", [&] { verifyWindows(run, directory, out); });
         test("gate closure", [&] { verifyGateClosure(run, out); });
-        test("Stage 5", [&] { verifyWindows(run, directory, out); });
-        test("Stage 6", [&] { verifyScale(run, directory, out); });
-        test("Stage 7", [&] { verifyMirror(run, directory, out); });
-        test("Stage 8", [&] { verifyHub(run, levels, directory, out); });
-        test("Stage 4 wide Lens guard", [&] { verifyWideLens(run, out); });
+        test("Stage 4", [&] { verifyScale(run, directory, out); });
+        test("Stage 5", [&] { verifyMirror(run, directory, out); });
+        test("Stage 6", [&] { verifyHub(run, levels, directory, out); });
         test("native controls", [&] { verifyControls(run, out); });
         test("fixed step batches", [&] { verifyStepBatches(levels, run.recorded, out); });
     }
@@ -2464,7 +2315,8 @@ int verify(const QString &destination)
         readBack(newShotNames);
         out << "PASS captures  " << shotNames.size() + newShotNames.size() << " readable 1280x720 PNGs" << Qt::endl;
     });
-    test("render perf", [&] { verifyRenderPerf(levels, out); });
+    if (runPerf)
+        test("render perf", [&] { verifyRenderPerf(levels, out); });
     out << (passed ? "VERIFY_OK" : "VERIFY_FAIL") << Qt::endl;
     if (out.status() != QTextStream::Ok || !log.flush())
         return 1;
@@ -2482,7 +2334,11 @@ int main(int argc, char *argv[])
         if (argumentCount != 3 || arguments.size() != 3 || arguments.at(1) != QStringLiteral("--verify")
             || arguments.at(2) == QStringLiteral("--verify") || arguments.at(2).trimmed().isEmpty())
             return 2;
-        return verify(arguments.at(2));
+        return verify(arguments.at(2), true);
+    }
+    if (argumentCount == 3 && arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-quick")
+        && !arguments.at(2).trimmed().isEmpty()) {
+        return verify(arguments.at(2), false);
     }
     const auto levels = loadLevels(app.applicationDirPath());
     if (!SketchPainter::supportsInterface() || levels.stages.size() != stageCount) {

@@ -56,7 +56,7 @@ QRectF TitleWindow::logicalButtonRect(int index) const
         return QRectF(38, 184 + index * 46, 208, 38);
     if (index == m_levels.stages.size())
         return QRectF(40, 326, 118, 32);
-    return QRectF(40 + (index % 2) * 256, 86 + (index / 2) * 58, 244, 48);
+    return QRectF(40 + (index % 2) * 256, 92 + (index / 2) * 72, 244, 58);
 }
 
 QRectF TitleWindow::logicalMuteButtonRect() const
@@ -67,6 +67,11 @@ QRectF TitleWindow::logicalMuteButtonRect() const
 QRectF TitleWindow::logicalBackdropButtonRect() const
 {
     return QRectF(logicalSize().width() - 70, 14, 24, 24);
+}
+
+QRectF TitleWindow::logicalDioramaRect() const
+{
+    return QRectF(292, 65, 251, 248);
 }
 
 QRectF TitleWindow::buttonRect(int index) const
@@ -91,6 +96,21 @@ QRectF TitleWindow::backdropButtonRect() const
     const qreal sx = qreal(width()) / logicalSize().width();
     const qreal sy = qreal(height()) / logicalSize().height();
     return QRectF(r.x() * sx, r.y() * sy, r.width() * sx, r.height() * sy);
+}
+
+QRectF TitleWindow::dioramaRect() const
+{
+    const QRectF r = logicalDioramaRect();
+    const qreal sx = qreal(width()) / logicalSize().width();
+    const qreal sy = qreal(height()) / logicalSize().height();
+    return QRectF(r.x() * sx, r.y() * sy, r.width() * sx, r.height() * sy);
+}
+
+qreal TitleWindow::pokeAge() const
+{
+    if (m_pokeFrame < 0 || m_frame < m_pokeFrame)
+        return 99.0;
+    return (m_frame - m_pokeFrame) / 60.0;
 }
 
 bool TitleWindow::isMuted() const
@@ -123,22 +143,27 @@ int TitleWindow::buttonCount() const
 void TitleWindow::scheduleFrame()
 {
     m_controller.beginCoverFrame();
-    const qint64 elapsed = m_clock.elapsed();
-    m_frame = elapsed * 60 / 1000;
-    if (m_controller.legacyRendering())
+    const qint64 elapsedNanos = m_clock.nsecsElapsed();
+    const qint64 targetFrame = elapsedNanos * 60 / 1'000'000'000LL;
+    m_frame = qMax(m_frame + 1, targetFrame);
+    if (m_controller.legacyRendering()) {
         update();
-    else
-        update(QRectF(290 * qreal(width()) / logicalSize().width(), 100 * qreal(height()) / logicalSize().height(),
-                      255 * qreal(width()) / logicalSize().width(), 185 * qreal(height()) / logicalSize().height())
-                   .toAlignedRect().adjusted(-2, -2, 2, 2));
-    const qint64 next = ((m_frame + 1) * 1000 + 59) / 60;
-    m_timer.start(int(qMax<qint64>(1, next - elapsed)));
+    } else if (pokeAge() < 0.72) {
+        update(dioramaRect().toAlignedRect().adjusted(-1, -1, 1, 1));
+    } else {
+        const qreal sx = qreal(width()) / logicalSize().width();
+        const qreal sy = qreal(height()) / logicalSize().height();
+        update(QRectF(304 * sx, 105 * sy, 232 * sx, 190 * sy).toAlignedRect().adjusted(-1, -1, 1, 1));
+    }
+    const qint64 nextNanos = ((m_frame + 1) * 1'000'000'000LL + 59) / 60;
+    const qint64 waitMs = (nextNanos - elapsedNanos + 999'999) / 1'000'000;
+    m_timer.start(int(qMax<qint64>(1, waitMs)));
 }
 
 void TitleWindow::showEvent(QShowEvent *)
 {
     m_clock.start();
-    m_frame = 0;
+    m_frame = -1;
     if (!m_chapters)
         scheduleFrame();
 }
@@ -170,7 +195,7 @@ void TitleWindow::updateHighlight(int previous)
     if (previous == highlightedButton())
         return;
     const auto damage = [&](int index) {
-        const int margin = qCeil(m_scale * ((!m_chapters || index == buttonCount() - 1) ? 13 : 4));
+        const int margin = qCeil(m_scale * ((!m_chapters || index == buttonCount() - 1) ? 18 : 4));
         return buttonRect(index).toAlignedRect().adjusted(-margin, -margin, margin, margin);
     };
     update(QRegion(damage(previous)) | damage(highlightedButton()));
@@ -199,7 +224,9 @@ void TitleWindow::hoverAt(const QPointF &position)
     const bool muteHit = muteButtonRect().contains(position);
     const bool backdropHit = !muteHit && backdropButtonRect().contains(position);
     const int hover = (muteHit || backdropHit) ? -1 : buttonAt(position);
-    setCursor((hover >= 0 || muteHit || backdropHit) ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+    const bool dioramaHit = !m_chapters && !muteHit && !backdropHit && hover < 0
+        && dioramaRect().contains(position);
+    setCursor((hover >= 0 || muteHit || backdropHit || dioramaHit) ? Qt::PointingHandCursor : Qt::OpenHandCursor);
     if (m_hover != hover || m_hoverMute != muteHit || m_hoverBackdrop != backdropHit) {
         const int previous = highlightedButton();
         const bool togglesChanged = m_hoverMute != muteHit || m_hoverBackdrop != backdropHit;
@@ -238,6 +265,14 @@ void TitleWindow::mousePressEvent(QMouseEvent *event)
     m_pressedMute = muteButtonRect().contains(event->position());
     m_pressedBackdrop = !m_pressedMute && backdropButtonRect().contains(event->position());
     m_pressed = (m_pressedMute || m_pressedBackdrop) ? -1 : buttonAt(event->position());
+    if (!m_chapters && !m_pressedMute && !m_pressedBackdrop && m_pressed < 0
+        && dioramaRect().contains(event->position())) {
+        m_pokeFrame = m_frame;
+        ++m_pokeCount;
+        m_controller.playDioramaPoke();
+        update(dioramaRect().toAlignedRect().adjusted(-4, -4, 4, 4));
+        return;
+    }
     if (!m_pressedMute && !m_pressedBackdrop && m_pressed < 0) {
         m_dragOffset = event->globalPosition().toPoint() - pos();
         setCursor(Qt::ClosedHandCursor);

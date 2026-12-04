@@ -31,6 +31,19 @@ struct Gate {
     QRectF rect;
 };
 
+struct LaserEmitter {
+    QPointF pos;
+    QPointF dir;
+    bool lethal = true;
+
+    QRectF nozzle() const { return QRectF(pos - QPointF(5, 5), QSizeF(10, 10)); }
+};
+
+struct LaserReceiver {
+    QString id;
+    QRectF rect;
+};
+
 struct PageGeometry {
     QList<QRectF> platforms;
     QList<Spike> spikes;
@@ -38,6 +51,8 @@ struct PageGeometry {
     QList<Button> buttons;
     QList<Gate> gates;
     std::optional<QPointF> flag;
+    QList<LaserEmitter> lasers;
+    QList<LaserReceiver> receivers;
 };
 
 struct LevelData {

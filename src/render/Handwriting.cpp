@@ -167,12 +167,17 @@ const QHash<QChar, Glyph> glyphs{
     {u'窗', {.94, "71 82|23 15|23 D3 C5|64 46|94 B6|38 3E|38 D8 DE|3E DE|87 68 49|68 B8 AA 6C|6A 9C"}},
     {u'转', {.94, "13 63|41 25 27 67|53 5E|1A 6A|82 D2|A1 96|75 E5|96 D8 AA|9A CC"}},
     {u'盘', {.94, "61 52|42 46 39|42 B2 B8 A9|63 84|16 E6|65 87|3A 3D|3A DA DD|6A 6D|AA AD|1D ED"}},
+    {u'拖', {.94, "13 53|31 3D 2E|1D 18 59|91 83 65|83 E3|67 E6 D9 CA BA|A4 AA|75 7C 9D DD EE EC"}},
+    {u'动', {.94, "23 63|16 76|46 2B 6A|59 7C|85 E5 DD BD AD|B1 B6 9B 6E"}},
+    {u'右', {.94, "14 E4|71 65 49 1D|58 5D|58 C8 CD|5D CD"}},
+    {u'合', {.94, "81 54 17|81 B4 E7|46 C6|49 4D|49 C9 CD|4D CD"}},
+    {u'拼', {.94, "13 53|31 3D 2E|1D 18 59|81 93|D1 C3|74 D4|68 E8|94 99 8C 6E|C4 CE"}},
 };
 
 constexpr QStringView characters =
     u"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789←→↑↓/·—…[]()×✓○⌂♪ "
     u"开始游戏继续选择关卡退出手账教程返回裁切世界竖井升降机折纸大楼悬顶之重终幕"
-    u"空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘";
+    u"空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘拖动右合拼";
 
 thread_local Audit *activeAudit = nullptr;
 

@@ -27,6 +27,7 @@ struct PaperPaintState {
 
     QList<Item> items;
     QRegion movingInk;
+    QRegion laserInk;
     int inkPhase = -1;
 };
 
