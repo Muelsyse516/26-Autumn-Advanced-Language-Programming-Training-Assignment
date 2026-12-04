@@ -18,7 +18,8 @@ constexpr qreal pushSpeed = 135;
 constexpr qreal gravity = 1380;
 constexpr qreal jumpSpeed = 515;
 constexpr int resizeHotspot = 10;
-constexpr int stageCount = 6;
+constexpr int nativeStageCount = 6;
+constexpr int stageCount = nativeStageCount + 2;
 constexpr qreal seamGap = 2;
 constexpr qreal magnetRange = 18;
 constexpr qreal seamOverlap = 48;
@@ -54,13 +55,17 @@ struct OpenSeam {
     Sheet other(Sheet sheet) const { return sheet == first ? second : first; }
     bool sameConnection(const OpenSeam &other) const
     {
-        return first == other.first && second == other.second && vertical == other.vertical;
+        return first == other.first && second == other.second && vertical == other.vertical
+            && qMin(end, other.end) > qMax(start, other.start);
     }
 };
 
 struct MoveInput {
     int horizontal = 0;
     bool jump = false;
+    bool lensReleased = false;
+    bool versoFlip = false;
+    bool interact = false;
 };
 
 inline QRectF visibleSpike(const QRectF &spikeWorld, const QRectF &windowWorldRect)

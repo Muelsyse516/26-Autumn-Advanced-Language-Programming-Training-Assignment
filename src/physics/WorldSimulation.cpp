@@ -45,6 +45,32 @@ QRectF interpolate(const QRectF &start, const QRectF &end, qreal amount)
     return QRectF(start.topLeft() + (end.topLeft() - start.topLeft()) * amount,
                   start.bottomRight() + (end.bottomRight() - start.bottomRight()) * amount);
 }
+
+}
+
+QList<EdgePort> worldEdgePorts(const LevelData &level, const LevelLayout &layout, Sheet sheet, Qt::Edge edge)
+{
+    const auto &paper = level.paper(sheet);
+    const auto &state = layout[sheetIndex(sheet)];
+    const QRectF rect = state.worldRect();
+    if (!paper.enabled() || rect.isEmpty() || !paper.seamEdges.testFlag(edge))
+        return {};
+    const bool verticalEdge = (edge == Qt::LeftEdge || edge == Qt::RightEdge);
+    const qreal clipMin = verticalEdge ? rect.top() : rect.left();
+    const qreal clipMax = verticalEdge ? rect.bottom() : rect.right();
+    if (paper.ports.isEmpty())
+        return {{edge, clipMin, clipMax}};
+    const qreal origin = verticalEdge ? state.worldOrigin.y() : state.worldOrigin.x();
+    QList<EdgePort> intervals;
+    for (const auto &port : paper.ports) {
+        if (port.edge != edge)
+            continue;
+        const qreal lo = qMax(clipMin, origin + port.start);
+        const qreal hi = qMin(clipMax, origin + port.end);
+        if (hi > lo)
+            intervals.append({edge, lo, hi, port.profile});
+    }
+    return intervals;
 }
 
 QList<OpenSeam> findSeams(const LevelData &level, const LevelLayout &layout, qreal maximumGap)
@@ -58,18 +84,32 @@ QList<OpenSeam> findSeams(const LevelData &level, const LevelLayout &layout, qre
             const auto b = layout[sheetIndex(second)].worldRect();
             if (second == first || !level.paper(second).enabled() || b.isEmpty())
                 continue;
-            const auto aEdges = level.paper(first).seamEdges;
-            const auto bEdges = level.paper(second).seamEdges;
-            const qreal top = qMax(a.top(), b.top());
-            const qreal bottom = qMin(a.bottom(), b.bottom());
-            if (aEdges.testFlag(Qt::RightEdge) && bEdges.testFlag(Qt::LeftEdge)
-                && qAbs(b.left() - a.right()) <= maximumGap && bottom - top >= seamOverlap)
-                result.append({first, second, false, (a.right() + b.left()) / 2, top, bottom});
-            const qreal left = qMax(a.left(), b.left());
-            const qreal right = qMin(a.right(), b.right());
-            if (aEdges.testFlag(Qt::BottomEdge) && bEdges.testFlag(Qt::TopEdge)
-                && qAbs(b.top() - a.bottom()) <= maximumGap && right - left >= seamOverlap)
-                result.append({first, second, true, (a.bottom() + b.top()) / 2, left, right});
+            const bool ported = !level.paper(first).ports.isEmpty() || !level.paper(second).ports.isEmpty();
+            const qreal minOverlap = ported ? (playerSize + 4.0) : seamOverlap;
+            if (qAbs(b.left() - a.right()) <= maximumGap) {
+                const auto aIntervals = worldEdgePorts(level, layout, first, Qt::RightEdge);
+                const auto bIntervals = worldEdgePorts(level, layout, second, Qt::LeftEdge);
+                for (const auto &aPort : aIntervals) {
+                    for (const auto &bPort : bIntervals) {
+                        const qreal top = qMax(aPort.start, bPort.start);
+                        const qreal bottom = qMin(aPort.end, bPort.end);
+                        if (aPort.profile == bPort.profile && bottom - top >= minOverlap)
+                            result.append({first, second, false, (a.right() + b.left()) / 2, top, bottom});
+                    }
+                }
+            }
+            if (qAbs(b.top() - a.bottom()) <= maximumGap) {
+                const auto aIntervals = worldEdgePorts(level, layout, first, Qt::BottomEdge);
+                const auto bIntervals = worldEdgePorts(level, layout, second, Qt::TopEdge);
+                for (const auto &aPort : aIntervals) {
+                    for (const auto &bPort : bIntervals) {
+                        const qreal left = qMax(aPort.start, bPort.start);
+                        const qreal right = qMin(aPort.end, bPort.end);
+                        if (aPort.profile == bPort.profile && right - left >= minOverlap)
+                            result.append({first, second, true, (a.bottom() + b.top()) / 2, left, right});
+                    }
+                }
+            }
         }
     }
     return result;
@@ -110,8 +150,283 @@ void WorldSimulation::start(const LevelData &level, const LevelLayout &layout)
     m_facing = 1;
     m_landing = 0;
     m_ticks = 0;
+    m_ink = {};
+    m_verso = {};
+    m_linkage = {};
     StepEvents events;
     updateButtons(events);
+}
+
+QRectF WorldSimulation::inkTemplateWorldRect() const
+{
+    if (!m_level.inkPuzzle)
+        return {};
+    const auto &spec = *m_level.inkPuzzle;
+    return spec.templateRect.translated(paper(spec.sourceSheet).worldOrigin);
+}
+
+QRectF WorldSimulation::inkTargetWorldRect() const
+{
+    if (!m_level.inkPuzzle)
+        return {};
+    const auto &spec = *m_level.inkPuzzle;
+    const auto origin = paper(spec.targetSheet).worldOrigin;
+    if (!spec.alternateTarget.isEmpty()) {
+        if (m_ink.hasCarry) {
+            const auto center = inkCarryWorldRect().center();
+            if ((center - spec.alternateTarget.center() - origin).manhattanLength()
+                < (center - spec.targetRect.center() - origin).manhattanLength())
+                return spec.alternateTarget.translated(origin);
+        } else if (m_ink.stamped) {
+            return m_ink.stampedLocalRect.translated(origin);
+        }
+    }
+    return spec.targetRect.translated(origin);
+}
+
+QRectF WorldSimulation::inkCarryWorldRect() const
+{
+    if (!m_level.inkPuzzle || !m_ink.hasCarry)
+        return {};
+    const QRectF lens = window(Sheet::Lens);
+    return lens.isEmpty() ? QRectF() : m_ink.carryLocalRect.translated(lens.topLeft());
+}
+
+bool WorldSimulation::inkCanCapture() const
+{
+    if (!m_level.inkPuzzle || (m_ink.stamped && m_level.inkPuzzle->alternateTarget.isEmpty()))
+        return false;
+    const auto &spec = *m_level.inkPuzzle;
+    const QRectF lens = window(Sheet::Lens);
+    if (lens.isEmpty())
+        return false;
+    const QRectF tmpl = inkTemplateWorldRect();
+    if (!inside(window(spec.sourceSheet), tmpl))
+        return false;
+    return lens.adjusted(-1.0, -1.0, 1.0, 1.0).contains(tmpl);
+}
+
+bool WorldSimulation::inkTargetAligned() const
+{
+    if (!m_level.inkPuzzle || !m_ink.hasCarry)
+        return false;
+    const auto &spec = *m_level.inkPuzzle;
+    const QRectF carry = inkCarryWorldRect();
+    if (carry.isEmpty())
+        return false;
+    const QRectF target = inkTargetWorldRect();
+    if (!inside(window(spec.targetSheet), target))
+        return false;
+    const QPointF delta = carry.topLeft() - target.topLeft();
+    return qAbs(delta.x()) <= spec.alignTolerance && qAbs(delta.y()) <= spec.alignTolerance;
+}
+
+bool WorldSimulation::inkTargetBlocked() const
+{
+    if (!m_level.inkPuzzle || (m_ink.stamped && m_level.inkPuzzle->alternateTarget.isEmpty()))
+        return false;
+    const auto &spec = *m_level.inkPuzzle;
+    const QRectF target = inkTargetWorldRect().intersected(window(spec.targetSheet));
+    if (target.isEmpty())
+        return false;
+    for (const auto &body : m_bodies) {
+        if (!occupies(body, spec.targetSheet))
+            continue;
+        if (intersects(body.body, target))
+            return true;
+        if (m_ink.stamped) {
+            const auto old = m_ink.stampedLocalRect.translated(paper(spec.targetSheet).worldOrigin);
+            const bool overlaps = body.body.right() > old.left() && body.body.left() < old.right();
+            if (overlaps && (intersects(body.body, old) || qAbs(body.body.bottom() - old.top()) < 0.5))
+                return true;
+        }
+    }
+    return false;
+}
+
+void WorldSimulation::settleInkRelease(StepEvents &events)
+{
+    if (!m_level.inkPuzzle || (m_ink.stamped && m_level.inkPuzzle->alternateTarget.isEmpty()))
+        return;
+    const auto &spec = *m_level.inkPuzzle;
+    const QRectF lens = window(Sheet::Lens);
+    if (lens.isEmpty())
+        return;
+    if (m_ink.hasCarry && inkTargetAligned()) {
+        if (inkTargetBlocked()) {
+            m_ink.rejectFeedback = 1.0;
+            m_ink.lastAction = InkAction::BlockedByBody;
+            events.inkAction = InkAction::BlockedByBody;
+            return;
+        }
+        m_ink.stamped = true;
+        m_ink.stampedLocalRect = inkTargetWorldRect().translated(-paper(spec.targetSheet).worldOrigin);
+        m_ink.hasCarry = false;
+        m_ink.carryLocalRect = QRectF();
+        m_ink.stampFeedback = 1.0;
+        m_ink.rejectFeedback = 0.0;
+        m_ink.lastAction = InkAction::Stamped;
+        events.inkAction = InkAction::Stamped;
+        return;
+    }
+    if (inkCanCapture()) {
+        m_ink.hasCarry = true;
+        m_ink.carryLocalRect = inkTemplateWorldRect().translated(-lens.topLeft());
+        m_ink.captureFeedback = 1.0;
+        m_ink.rejectFeedback = 0.0;
+        m_ink.lastAction = InkAction::Captured;
+        events.inkAction = InkAction::Captured;
+        return;
+    }
+    if (m_ink.hasCarry) {
+        m_ink.rejectFeedback = 0.7;
+        m_ink.lastAction = InkAction::Misaligned;
+        events.inkAction = InkAction::Misaligned;
+    }
+}
+
+bool WorldSimulation::versoLeafAligned() const
+{
+    if (!m_level.verso)
+        return false;
+    const auto &spec = *m_level.verso;
+    const QRectF leaf = window(spec.leafSheet);
+    const QRectF crease = window(spec.creaseSheet);
+    if (leaf.isEmpty() || crease.isEmpty())
+        return false;
+    const qreal top = qMax(leaf.top(), crease.top());
+    const qreal bottom = qMin(leaf.bottom(), crease.bottom());
+    if (bottom - top < spec.minOverlap)
+        return false;
+    const qreal gap = spec.creaseEdge == Qt::LeftEdge
+        ? qAbs(crease.left() - leaf.right())
+        : qAbs(leaf.left() - crease.right());
+    return gap <= spec.alignTolerance;
+}
+
+bool WorldSimulation::versoLeafOccupied() const
+{
+    if (!m_level.verso)
+        return false;
+    const Sheet leaf = m_level.verso->leafSheet;
+    return std::any_of(m_bodies.cbegin(), m_bodies.cend(), [&](const BodyState &body) {
+        return body.owner == leaf || occupies(body, leaf);
+    });
+}
+
+bool WorldSimulation::versoCanFlip() const
+{
+    return m_level.verso && versoLeafAligned() && !versoLeafOccupied();
+}
+
+QRectF WorldSimulation::versoClipWorldRect() const
+{
+    if (!m_level.verso)
+        return {};
+    const auto &spec = *m_level.verso;
+    const QRectF crease = window(spec.creaseSheet);
+    if (crease.isEmpty())
+        return {};
+    const qreal edgeX = spec.creaseEdge == Qt::LeftEdge ? crease.left() : crease.right();
+    const bool portedCrease = m_level.paper(spec.creaseSheet).seamEdges.testFlag(spec.creaseEdge)
+        && !m_level.paper(spec.creaseSheet).ports.isEmpty();
+    qreal centerY = portedCrease ? (crease.top() + 92.0) : crease.center().y();
+    if (versoLeafAligned()) {
+        const QRectF leaf = window(spec.leafSheet);
+        const qreal top = qMax(leaf.top(), crease.top());
+        const qreal bottom = qMin(leaf.bottom(), crease.bottom());
+        centerY = portedCrease
+            ? qBound(top + 22.0, crease.top() + 92.0, bottom - 22.0)
+            : (top + bottom) * 0.5;
+    }
+    return QRectF(edgeX - 24.0, centerY - 22.0, 48.0, 44.0);
+}
+
+bool WorldSimulation::linkagePlayerNear() const
+{
+    if (!m_level.linkage || m_bodies.isEmpty())
+        return false;
+    const auto &spec = *m_level.linkage;
+    const auto &player = m_bodies.front();
+    if (!occupies(player, spec.sheet))
+        return false;
+    const QRectF zone = spec.interactZone.translated(paper(spec.sheet).worldOrigin).intersected(window(spec.sheet));
+    return !zone.isEmpty() && intersects(player.body, zone);
+}
+
+QPointF WorldSimulation::linkageLeverWorldPos() const
+{
+    if (!m_level.linkage)
+        return {};
+    const auto &spec = *m_level.linkage;
+    return spec.leverAnchor + paper(spec.sheet).worldOrigin;
+}
+
+void WorldSimulation::mirrorVersoLeaf()
+{
+    if (!m_level.verso)
+        return;
+    const Sheet leaf = m_level.verso->leafSheet;
+    const int idx = sheetIndex(leaf);
+    const qreal width = m_level.papers[idx].maximum.width();
+    auto &page = m_level.pages[idx];
+    const auto mirrorRect = [&](QRectF &r) { r.moveLeft(width - r.right()); };
+    for (auto &plat : page.platforms)
+        mirrorRect(plat);
+    for (auto &spike : page.spikes)
+        mirrorRect(spike.rect);
+    for (auto &button : page.buttons)
+        mirrorRect(button.rect);
+    for (auto &gate : page.gates)
+        mirrorRect(gate.rect);
+    if (page.flag)
+        page.flag->setX(width - page.flag->x());
+
+    const auto oldEdges = m_level.papers[idx].seamEdges;
+    Qt::Edges mirrored = oldEdges & (Qt::TopEdge | Qt::BottomEdge);
+    if (oldEdges.testFlag(Qt::LeftEdge))
+        mirrored |= Qt::RightEdge;
+    if (oldEdges.testFlag(Qt::RightEdge))
+        mirrored |= Qt::LeftEdge;
+    m_level.papers[idx].seamEdges = mirrored;
+
+    for (auto &port : m_level.papers[idx].ports) {
+        if (port.edge == Qt::LeftEdge) {
+            port.edge = Qt::RightEdge;
+        } else if (port.edge == Qt::RightEdge) {
+            port.edge = Qt::LeftEdge;
+        } else {
+            const qreal oldStart = port.start;
+            const qreal oldEnd = port.end;
+            port.start = width - oldEnd;
+            port.end = width - oldStart;
+        }
+    }
+}
+
+void WorldSimulation::settleVersoFlip(StepEvents &events)
+{
+    if (!m_level.verso)
+        return;
+    if (!versoLeafAligned()) {
+        m_verso.rejectFeedback = 0.8;
+        m_verso.lastAction = VersoAction::NotAligned;
+        events.versoAction = VersoAction::NotAligned;
+        return;
+    }
+    if (versoLeafOccupied()) {
+        m_verso.rejectFeedback = 1.0;
+        m_verso.lastAction = VersoAction::BlockedByBody;
+        events.versoAction = VersoAction::BlockedByBody;
+        return;
+    }
+    mirrorVersoLeaf();
+    m_verso.flipped = !m_verso.flipped;
+    m_verso.flipFeedback = 1.0;
+    m_verso.rejectFeedback = 0.0;
+    m_verso.lastAction = VersoAction::Flipped;
+    m_seams = findSeams(m_level, m_layout);
+    events.versoAction = VersoAction::Flipped;
 }
 
 QRectF WorldSimulation::axisBounds(const BodyState &body, bool horizontal) const
@@ -191,6 +506,8 @@ QList<QRectF> WorldSimulation::obstacles(const BodyState &body, bool hazards) co
         } else {
             for (const auto &platform : page.platforms)
                 append(platform);
+            if (m_level.inkPuzzle && m_ink.stamped && sheet == m_level.inkPuzzle->targetSheet)
+                append(m_ink.stampedLocalRect);
             for (const auto &gate : page.gates) {
                 if (!pressed(gate.buttonId))
                     append(gate.rect);
@@ -420,10 +737,18 @@ bool WorldSimulation::updateButtons(StepEvents &events)
         for (const Button &button : m_level.page(sheet).buttons) {
             const QRectF pad = button.rect.translated(paper(sheet).worldOrigin).intersected(window(sheet));
             for (const auto &body : m_bodies) {
-                if (occupies(body, sheet) && intersects(body.body, pad))
+                if ((!button.crateOnly || &body != &m_bodies.front())
+                    && occupies(body, sheet) && intersects(body.body, pad))
                     down.insert(button.id);
             }
         }
+    }
+    if (m_level.linkage) {
+        const auto &link = *m_level.linkage;
+        if (!m_linkage.toggled && down.contains(link.sourceButtonId))
+            down.insert(link.highGateId);
+        if (m_linkage.toggled)
+            down.insert(link.lowGateId);
     }
     // Begin with physical buttons so a receiver cannot hold open a gate blocking its own beam.
     // Opening gates can only expose more receivers, so cascades settle in this step.
@@ -566,6 +891,8 @@ ResetReason WorldSimulation::testHazards(bool checkLasers) const
 
 StepEvents WorldSimulation::reset(StepEvents events, ResetReason reason)
 {
+    if (m_level.verso && m_verso.flipped)
+        mirrorVersoLeaf();
     start(m_level, m_initial);
     events.reset = reason;
     return events;
@@ -584,8 +911,32 @@ StepEvents WorldSimulation::step(const LevelLayout &layout, MoveInput input)
     if (reason != ResetReason::None)
         return reset(events, reason);
 
+    if (m_level.inkPuzzle) {
+        m_ink.captureFeedback = qMax(0.0, m_ink.captureFeedback - stepSeconds * 2.2);
+        m_ink.stampFeedback = qMax(0.0, m_ink.stampFeedback - stepSeconds * 1.8);
+        m_ink.rejectFeedback = qMax(0.0, m_ink.rejectFeedback - stepSeconds * 2.5);
+        if (input.lensReleased)
+            settleInkRelease(events);
+    }
+    if (m_level.verso) {
+        m_verso.flipFeedback = qMax(0.0, m_verso.flipFeedback - stepSeconds * 2.4);
+        m_verso.rejectFeedback = qMax(0.0, m_verso.rejectFeedback - stepSeconds * 2.6);
+        if (input.versoFlip)
+            settleVersoFlip(events);
+    }
+    if (m_level.linkage) {
+        m_linkage.toggleFeedback = qMax(0.0, m_linkage.toggleFeedback - stepSeconds * 2.4);
+        if (input.interact && linkagePlayerNear()) {
+            m_linkage.toggled = !m_linkage.toggled;
+            m_linkage.toggleFeedback = 1.0;
+            events.linkageToggled = true;
+            if (!updateButtons(events))
+                return reset(events, ResetReason::ClosingGate);
+        }
+    }
+
     // A jump can only use support still present after the window motion.
-    const QRectF lens = window(Sheet::Lens);
+    const QRectF lens = m_level.lensAntiGravity ? window(Sheet::Lens) : QRectF();
     for (qsizetype index = 0; index < m_bodies.size(); ++index) {
         auto &body = m_bodies[index];
         const int direction = !lens.isEmpty() && lens.contains(body.body.center()) ? -1 : 1;

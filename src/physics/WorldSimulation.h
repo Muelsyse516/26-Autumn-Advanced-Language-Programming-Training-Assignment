@@ -5,9 +5,12 @@
 #include <QSet>
 
 QList<OpenSeam> findSeams(const LevelData &level, const LevelLayout &layout, qreal maximumGap = seamGap);
+QList<EdgePort> worldEdgePorts(const LevelData &level, const LevelLayout &layout, Sheet sheet, Qt::Edge edge);
 QRectF resizeCrop(const QRectF &crop, const PaperSize &paper, Qt::Edges edges, QPointF delta);
 
 enum class ResetReason { None, Spikes, Crush, BrokenSeam, ClosingGate, Laser };
+enum class InkAction { None, Captured, Stamped, Misaligned, BlockedByBody };
+enum class VersoAction { None, Flipped, NotAligned, BlockedByBody };
 
 struct LaserSegment {
     Sheet sheet;
@@ -15,6 +18,29 @@ struct LaserSegment {
     QPointF end;
     bool lethal;
     bool hitReceiver;
+};
+
+struct InkState {
+    bool hasCarry = false;
+    QRectF carryLocalRect;
+    bool stamped = false;
+    QRectF stampedLocalRect;
+    qreal captureFeedback = 0;
+    qreal stampFeedback = 0;
+    qreal rejectFeedback = 0;
+    InkAction lastAction = InkAction::None;
+};
+
+struct VersoState {
+    bool flipped = false;
+    qreal flipFeedback = 0;
+    qreal rejectFeedback = 0;
+    VersoAction lastAction = VersoAction::None;
+};
+
+struct LinkageState {
+    bool toggled = false;
+    qreal toggleFeedback = 0;
 };
 
 struct BodyState {
@@ -34,6 +60,9 @@ struct StepEvents {
     bool transferred = false;
     bool buttonChanged = false;
     bool completed = false;
+    InkAction inkAction = InkAction::None;
+    VersoAction versoAction = VersoAction::None;
+    bool linkageToggled = false;
 };
 
 class WorldSimulation {
@@ -56,8 +85,26 @@ public:
     int facing() const { return m_facing; }
     qreal landing() const { return m_landing; }
     qreal time() const { return m_ticks * stepSeconds; }
+    const InkState &ink() const { return m_ink; }
+    QRectF inkTemplateWorldRect() const;
+    QRectF inkTargetWorldRect() const;
+    QRectF inkCarryWorldRect() const;
+    bool inkCanCapture() const;
+    bool inkTargetAligned() const;
+    bool inkTargetBlocked() const;
+    const VersoState &verso() const { return m_verso; }
+    bool versoLeafAligned() const;
+    bool versoLeafOccupied() const;
+    bool versoCanFlip() const;
+    QRectF versoClipWorldRect() const;
+    const LinkageState &linkage() const { return m_linkage; }
+    bool linkagePlayerNear() const;
+    QPointF linkageLeverWorldPos() const;
 
 private:
+    void settleInkRelease(StepEvents &events);
+    void mirrorVersoLeaf();
+    void settleVersoFlip(StepEvents &events);
     QRectF axisBounds(const BodyState &body, bool horizontal) const;
     bool sharesSheet(const BodyState &a, const BodyState &b) const;
     QList<QRectF> obstacles(const BodyState &body, bool hazards = false) const;
@@ -83,4 +130,7 @@ private:
     int m_facing = 1;
     qreal m_landing = 0;
     qint64 m_ticks = 0;
+    InkState m_ink;
+    VersoState m_verso;
+    LinkageState m_linkage;
 };

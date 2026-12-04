@@ -67,6 +67,12 @@ void PaperWindow::updateControls()
         update(QRect(0, 0, width(), qCeil(toWidget(QPointF(0, 29)).y())));
 }
 
+void PaperWindow::invalidatePage()
+{
+    m_repaintPage = true;
+    m_paintState = {};
+}
+
 QPointF PaperWindow::toLogical(const QPointF &widgetPosition) const
 {
     if (m_visibleCrop.isEmpty() || width() <= 0 || height() <= 0)
@@ -103,6 +109,7 @@ void PaperWindow::cancelDrag()
     m_resizeEdges = {};
     m_hoverEdges = {};
     m_hoverAction.reset();
+    m_hoverClip = false;
     if (mouseGrabber() == this)
         releaseMouse();
     unsetCursor();
@@ -119,7 +126,8 @@ void PaperWindow::paintEvent(QPaintEvent *event)
     SketchPainter::paint(painter, m_sheet, m_visibleCrop.translated(world.paper(m_sheet).worldOrigin),
                          world, m_hoverEdges, &m_controller.vfx(), m_hoverAction,
                          m_controller.isMuted(), m_controller.isBackdropEnabled(),
-                         cache, m_controller.displayScale(), cache ? event->region() : QRegion(), isLens(m_sheet));
+                         cache, m_controller.displayScale(), cache ? event->region() : QRegion(),
+                         isLens(m_sheet), m_hoverClip);
 }
 
 Qt::Edges PaperWindow::resizeEdges(const QSizeF &size, const QPointF &position, Qt::Edges allowed)
@@ -151,7 +159,11 @@ std::optional<CornerAction> PaperWindow::buttonAt(const QPointF &position) const
     if (m_sheet == Sheet::West) {
         const QPointF logical = toLogical(position);
         const QSizeF logicalSize = m_visibleCrop.isEmpty() ? QSizeF(size()) : m_visibleCrop.size();
+        const bool standalone = m_controller.isStandalone();
         for (const auto action : cornerActions) {
+            if (standalone && action != CornerAction::Reset && action != CornerAction::Backdrop
+                && action != CornerAction::Mute && action != CornerAction::Quit)
+                continue;
             if (cornerButton(logicalSize, action).contains(logical))
                 return action;
         }
@@ -159,16 +171,33 @@ std::optional<CornerAction> PaperWindow::buttonAt(const QPointF &position) const
     return std::nullopt;
 }
 
+bool PaperWindow::versoClipAt(const QPointF &position) const
+{
+    const auto &world = m_controller.world();
+    if (!world.level().verso || m_visibleCrop.isEmpty())
+        return false;
+    const QRectF content = m_visibleCrop.translated(world.paper(m_sheet).worldOrigin);
+    const QRectF clip = SketchPainter::versoClipRect(m_sheet, content, world);
+    return !clip.isEmpty() && clip.contains(toLogical(position));
+}
+
 void PaperWindow::updateCursor(const QPointF &position)
 {
     const auto button = buttonAt(position);
+    const bool clip = !button && versoClipAt(position);
     const QSizeF logicalSize = m_visibleCrop.isEmpty() ? QSizeF(size()) : m_visibleCrop.size();
-    const auto edges = button ? Qt::Edges{} : resizeEdges(logicalSize, toLogical(position), m_size.resizeEdges);
+    const auto edges = (button || clip) ? Qt::Edges{} : resizeEdges(logicalSize, toLogical(position), m_size.resizeEdges);
     bool repaint = false;
     if (m_hoverAction != button) {
         if (button && m_hoverAction != button)
             m_controller.playUiHover();
         m_hoverAction = button;
+        repaint = true;
+    }
+    if (m_hoverClip != clip) {
+        if (clip)
+            m_controller.playUiHover();
+        m_hoverClip = clip;
         repaint = true;
     }
     if (m_hoverEdges != edges) {
@@ -180,7 +209,7 @@ void PaperWindow::updateCursor(const QPointF &position)
 
     const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge);
     const bool vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
-    if (button)
+    if (button || clip)
         setCursor(Qt::PointingHandCursor);
     else if (horizontal && vertical)
         setCursor(edges.testFlag(Qt::LeftEdge) == edges.testFlag(Qt::TopEdge)
@@ -189,6 +218,8 @@ void PaperWindow::updateCursor(const QPointF &position)
         setCursor(Qt::SizeHorCursor);
     else if (vertical)
         setCursor(Qt::SizeVerCursor);
+    else if (m_size.fixed)
+        setCursor(Qt::ArrowCursor);
     else
         setCursor(Qt::OpenHandCursor);
 }
@@ -201,14 +232,19 @@ void PaperWindow::mousePressEvent(QMouseEvent *event)
     if (const auto button = buttonAt(event->position())) {
         m_controller.playUiClick();
         m_controller.cornerActivated(*button);
+    } else if (versoClipAt(event->position())) {
+        m_controller.playUiClick();
+        m_controller.requestVersoFlip();
     } else {
         const QSizeF logicalSize = m_visibleCrop.isEmpty() ? QSizeF(size()) : m_visibleCrop.size();
         m_resizeEdges = resizeEdges(logicalSize, toLogical(event->position()), m_size.resizeEdges);
-        m_dragOrigin = event->globalPosition();
-        m_dragPaper = m_controller.requestedPaper(m_sheet);
-        if (!m_resizeEdges) {
-            setCursor(Qt::ClosedHandCursor);
-            m_controller.playPaperPickup(m_sheet);
+        if (m_resizeEdges || !m_size.fixed) {
+            m_dragOrigin = event->globalPosition();
+            m_dragPaper = m_controller.requestedPaper(m_sheet);
+            if (!m_resizeEdges) {
+                setCursor(Qt::ClosedHandCursor);
+                m_controller.playPaperPickup(m_sheet);
+            }
         }
     }
     event->accept();
@@ -239,6 +275,7 @@ void PaperWindow::mouseReleaseEvent(QMouseEvent *event)
         const bool wasMove = !m_resizeEdges;
         dragTo(event->globalPosition());
         m_dragPaper.reset();
+        m_controller.onPaperReleased(m_sheet);
         if (wasMove)
             m_controller.playPaperDrop(m_sheet);
     }
@@ -248,9 +285,10 @@ void PaperWindow::mouseReleaseEvent(QMouseEvent *event)
 void PaperWindow::leaveEvent(QEvent *)
 {
     if (!m_dragPaper) {
-        if (m_hoverEdges || m_hoverAction) {
+        if (m_hoverEdges || m_hoverAction || m_hoverClip) {
             m_hoverEdges = {};
             m_hoverAction.reset();
+            m_hoverClip = false;
             update();
         }
     }
