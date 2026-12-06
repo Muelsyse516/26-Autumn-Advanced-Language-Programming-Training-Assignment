@@ -236,6 +236,40 @@ Levels loadLevels(const QString &applicationDirectory)
 
 std::optional<LevelData> createStageTutorial(int stageIndex)
 {
+    if (stageIndex == 2) {
+        LevelData level;
+        level.number = 111;
+        level.title = QStringLiteral("03");
+        level.note = QStringLiteral("拖动窗口盖住小人");
+        level.isTutorial = true;
+        level.papers[sheetIndex(Sheet::West)] = {{360, 270}, {360, 270}, {360, 270}, {}, {}, true, {}};
+        level.papers[sheetIndex(Sheet::Lens)] = {{164, 236}, {164, 236}, {164, 236}, {}, {}, false, {}};
+        level.spawn = QPointF(72, 218);
+
+        auto &west = level.pages[sheetIndex(Sheet::West)];
+        west.platforms = {
+            QRectF(0, 62, 360, 12),  // Catch the player during the lift.
+            QRectF(170, 130, 190, 18),
+            QRectF(0, 246, 360, 24)
+        };
+        west.flag = QPointF(286, 130);
+        return level;
+    }
+    if (stageIndex == 5) {
+        LevelData level;
+        level.number = 112;
+        level.title = QStringLiteral("06");
+        level.note = QStringLiteral("拖动上边裁切光源");
+        level.isTutorial = true;
+        level.papers[sheetIndex(Sheet::West)] = {{360, 246}, {360, 146}, {360, 246}, Qt::TopEdge, {}, true, {}};
+        level.spawn = QPointF(38, 186);
+
+        auto &west = level.pages[sheetIndex(Sheet::West)];
+        west.platforms = {QRectF(0, 214, 360, 32)};
+        west.lasers = {{QPointF(174, 74), QPointF(0, 1), true}};
+        west.flag = QPointF(306, 214);
+        return level;
+    }
     if (stageIndex == nativeStageCount) {
         auto level = createInkPrototypeLevel();
         level.number = 109;
@@ -614,7 +648,7 @@ LevelData createVersoFinaleLevel()
 
 LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
 {
-    constexpr int gap = 18;
+    constexpr int gap = 24;
     constexpr int top = 12;
     const auto west = level.paper(Sheet::West).initial;
     const auto east = level.paper(Sheet::East).initial;

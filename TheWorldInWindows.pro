@@ -63,6 +63,7 @@ win32 {
     QMAKE_POST_LINK += if not exist $$platforms_path $$QMAKE_MKDIR $$platforms_path $$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$QMAKE_COPY $$shell_quote($$shell_path($$PWD/levels/windows_levels.json)) $$levels_path $$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$QMAKE_COPY $$shell_quote($$shell_path($$PWD/audio/README.txt)) $$audio_path $$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += if exist $$shell_quote($$shell_path($$PWD/audio/bgm.mp3)) $$QMAKE_COPY $$shell_quote($$shell_path($$PWD/audio/bgm.mp3)) $$audio_path $$escape_expand(\\n\\t)
     runtime_files = Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll
     for(runtime, runtime_files) {
         QMAKE_POST_LINK += $$QMAKE_COPY $$shell_quote($$shell_path($$qt_bin/$$runtime)) $$release_path $$escape_expand(\\n\\t)

@@ -125,7 +125,7 @@ void PaperWindow::paintEvent(QPaintEvent *event)
     auto *cache = m_controller.renderCache();
     SketchPainter::paint(painter, m_sheet, m_visibleCrop.translated(world.paper(m_sheet).worldOrigin),
                          world, m_hoverEdges, &m_controller.vfx(), m_hoverAction,
-                         m_controller.isMuted(), m_controller.isBackdropEnabled(),
+                         false, m_controller.isBackdropEnabled(),
                          cache, m_controller.displayScale(), cache ? event->region() : QRegion(),
                          isLens(m_sheet), m_hoverClip);
 }
@@ -159,11 +159,7 @@ std::optional<CornerAction> PaperWindow::buttonAt(const QPointF &position) const
     if (m_sheet == Sheet::West) {
         const QPointF logical = toLogical(position);
         const QSizeF logicalSize = m_visibleCrop.isEmpty() ? QSizeF(size()) : m_visibleCrop.size();
-        const bool standalone = m_controller.isStandalone();
         for (const auto action : cornerActions) {
-            if (standalone && action != CornerAction::Reset && action != CornerAction::Backdrop
-                && action != CornerAction::Mute && action != CornerAction::Quit)
-                continue;
             if (cornerButton(logicalSize, action).contains(logical))
                 return action;
         }

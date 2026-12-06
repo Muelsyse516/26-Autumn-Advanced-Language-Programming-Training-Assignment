@@ -16,6 +16,8 @@ namespace {
 constexpr int sampleRate = 44100;
 constexpr int bufferFrames = 1024;
 constexpr int bufferCount = 3;
+constexpr float sfxMixGain = 1.10f;
+constexpr int sfxPcmPeak = 32000;
 
 struct Rng {
     quint32 state = 2463534242u;
@@ -420,8 +422,9 @@ void SoundEngine::mixBlock(short *interleavedStereo, int frames)
         }
     }
     for (int i = 0; i < frames * 2; ++i) {
-        const float soft = std::tanh(accum[i] * 0.92f);
-        interleavedStereo[i] = short(qBound(-32767, int(soft * 32000.0f), 32767));
+        // Keep headroom below full-scale PCM even when several cues overlap.
+        const float soft = std::tanh(accum[i] * sfxMixGain);
+        interleavedStereo[i] = short(soft * sfxPcmPeak);
     }
 }
 
@@ -559,14 +562,17 @@ bool SoundEngine::selfTest()
     }
     // Exercise mixer path cleanly without opening hardware.
     probe.m_enabled.store(true);
-    probe.play(Cue::Jump, -0.3);
-    probe.play(Cue::Stitch, 0.3);
+    for (int i = 0; i < cueCount; ++i)
+        probe.play(static_cast<Cue>(i), (i % 2 == 0) ? -0.3 : 0.3);
     std::array<short, bufferFrames * 2> block{};
     probe.mixBlock(block.data(), bufferFrames);
     int nonZero = 0;
-    for (short s : block)
+    for (short s : block) {
+        if (std::abs(s) > sfxPcmPeak)
+            return false;
         if (s != 0)
             ++nonZero;
+    }
     probe.m_enabled.store(false);
     return nonZero > 32;
 }

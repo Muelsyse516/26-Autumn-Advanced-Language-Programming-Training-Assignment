@@ -21,7 +21,7 @@ constexpr int resizeHotspot = 10;
 constexpr int nativeStageCount = 6;
 constexpr int stageCount = nativeStageCount + 2;
 constexpr qreal seamGap = 2;
-constexpr qreal magnetRange = 18;
+constexpr qreal magnetRange = 10;
 constexpr qreal seamOverlap = 48;
 
 struct PaperState {

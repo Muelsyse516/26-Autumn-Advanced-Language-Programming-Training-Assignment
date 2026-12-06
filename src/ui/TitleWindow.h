@@ -20,16 +20,19 @@ public:
     static constexpr QSize logicalSize() { return {580, 380}; }
     qreal displayScale() const { return m_scale; }
     QRectF logicalButtonRect(int index) const;
+    QRectF logicalTutorialButtonRect(int index) const;
     QRectF logicalMuteButtonRect() const;
     QRectF logicalBackdropButtonRect() const;
     QRectF logicalDioramaRect() const;
     QRectF buttonRect(int index) const;
+    QRectF tutorialButtonRect(int index) const;
     QRectF muteButtonRect() const;
     QRectF backdropButtonRect() const;
     QRectF dioramaRect() const;
     QString buttonText(int index) const;
     int buttonCount() const;
-    int highlightedButton() const { return m_hover >= 0 ? m_hover : m_selected; }
+    int highlightedButton() const { return m_hover.index >= 0 && !m_hover.tutorial ? m_hover.index : m_selected; }
+    bool tutorialHovered(int index) const { return m_hover.index == index && m_hover.tutorial; }
     bool muteHovered() const { return m_hoverMute; }
     bool backdropHovered() const { return m_hoverBackdrop; }
     qreal pokeAge() const;
@@ -56,16 +59,34 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private:
+    struct ButtonTarget {
+        int index = -1;
+        bool tutorial = false;
+
+        bool operator==(const ButtonTarget &other) const
+        {
+            return index == other.index && tutorial == other.tutorial;
+        }
+    };
+
+    struct ButtonHighlights {
+        int card;
+        int tutorial;
+    };
+
     void scheduleFrame();
-    void activate(int button);
+    void activate(ButtonTarget button);
     void hoverAt(const QPointF &position);
-    void updateHighlight(int previous);
-    int buttonAt(const QPointF &position) const;
+    void updateHighlights(ButtonHighlights previous);
+    ButtonTarget buttonAt(const QPointF &position) const;
+    ButtonHighlights buttonHighlights() const { return {highlightedButton(), m_hover.tutorial ? m_hover.index : -1}; }
+    QRectF widgetRect(const QRectF &logicalRect) const;
 
     GameController &m_controller;
     const Levels &m_levels;
     QList<LevelLayout> m_thumbnails;
     mutable QList<QPicture> m_thumbnailInk;
+    QSet<int> m_tutorials;
     qreal m_scale = 1.0;
     QSet<int> m_finished;
     QTimer m_timer;
@@ -76,8 +97,8 @@ private:
     bool m_chapters = false;
     bool m_canResume = false;
     int m_selected = 0;
-    int m_hover = -1;
-    int m_pressed = -1;
+    ButtonTarget m_hover;
+    ButtonTarget m_pressed;
     bool m_hoverMute = false;
     bool m_pressedMute = false;
     bool m_hoverBackdrop = false;

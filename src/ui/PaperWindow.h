@@ -9,18 +9,8 @@
 class GameController;
 
 enum class CornerAction {
-    Home,
-    Stage1,
-    Stage2,
-    Stage3,
-    Stage4,
-    Stage5,
-    Stage6,
-    Stage7,
-    Stage8,
     Reset,
     Backdrop,
-    Mute,
     Quit
 };
 
@@ -41,10 +31,7 @@ public:
     QPointF toLogical(const QPointF &widgetPosition) const;
     QPointF toWidget(const QPointF &logicalPosition) const;
     static constexpr std::array cornerActions{
-        CornerAction::Home, CornerAction::Stage1, CornerAction::Stage2, CornerAction::Stage3,
-        CornerAction::Stage4, CornerAction::Stage5, CornerAction::Stage6,
-        CornerAction::Stage7, CornerAction::Stage8,
-        CornerAction::Reset, CornerAction::Backdrop, CornerAction::Mute, CornerAction::Quit
+        CornerAction::Reset, CornerAction::Backdrop, CornerAction::Quit
     };
     static constexpr int buttonCount = cornerActions.size();
 

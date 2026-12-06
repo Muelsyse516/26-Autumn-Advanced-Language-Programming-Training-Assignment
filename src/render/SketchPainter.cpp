@@ -1190,13 +1190,30 @@ void drawInkCompletionCard(QPainter &p, const QSizeF &size, GoalStyle goalStyle,
     p.restore();
 }
 
-void drawWestButtons(QPainter &p, const QSizeF &size, int stage,
-                     std::optional<CornerAction> hoverAction, bool muted, bool backdropOn, bool prototype = false)
+void drawResetGlyph(QPainter &p, const QRectF &button, const QColor &ink)
+{
+    QPainterPath arrow;
+    arrow.moveTo(2.8, 3.4);
+    arrow.cubicTo(0.8, 5.2, -3.2, 4.1, -4.0, 1.4);
+    arrow.cubicTo(-4.9, -1.1, -3.2, -4.1, -0.5, -4.2);
+    arrow.cubicTo(1.5, -4.4, 3.2, -3.5, 4.0, -1.5);
+    arrow.moveTo(1.2, -1.8);
+    arrow.lineTo(4.0, -1.5);
+    arrow.lineTo(4.3, -4.4);
+
+    p.save();
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(ink, 1.15, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(arrow.translated(button.center()));
+    p.restore();
+}
+
+void drawWestButtons(QPainter &p, const QSizeF &size,
+                     std::optional<CornerAction> hoverAction, bool backdropOn)
 {
     const QColor faint(74, 59, 44, 198);
-    const auto firstAction = prototype ? CornerAction::Reset : CornerAction::Home;
-    const auto band = PaperWindow::cornerButton(size, firstAction)
-        .united(PaperWindow::cornerButton(size, CornerAction::Quit))
+    const auto band = PaperWindow::cornerButton(size, PaperWindow::cornerActions.front())
+        .united(PaperWindow::cornerButton(size, PaperWindow::cornerActions.back()))
         .adjusted(-3, -2, 3, 2);
     // Crisp opaque sketchbook pill so HUD stays 100% readable even above ceiling spikes.
     p.setPen(Qt::NoPen);
@@ -1207,42 +1224,26 @@ void drawWestButtons(QPainter &p, const QSizeF &size, int stage,
     p.drawRoundedRect(band, 5, 5);
 
     for (const auto action : PaperWindow::cornerActions) {
-        if (prototype && action != CornerAction::Reset && action != CornerAction::Backdrop
-            && action != CornerAction::Mute && action != CornerAction::Quit)
-            continue;
         const auto button = PaperWindow::cornerButton(size, action);
-        const int number = static_cast<int>(action) - static_cast<int>(CornerAction::Stage1) + 1;
-        const bool isCurrent = (!prototype && action >= CornerAction::Stage1 && action <= CornerAction::Stage8
-                                && number == stage);
         const bool isHot = (hoverAction && *hoverAction == action);
-        if (isCurrent) {
-            p.setPen(QPen(QColor(186, 68, 54, 150), 0.9));
-            p.setBrush(QColor(217, 75, 67, 40));
-            p.drawEllipse(button.adjusted(0.5, 2.5, -0.5, -2.5));
-        } else if (isHot) {
+        if (isHot) {
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(148, 114, 76, 48));
             p.drawRoundedRect(button.adjusted(0.5, 1.5, -0.5, -1.5), 3, 3);
         }
-        if (action == CornerAction::Backdrop) {
-            drawBackdropGlyph(p, button, backdropOn, isHot ? Pencil::graphite : faint);
-            continue;
+        const QColor ink = isHot ? Pencil::graphite : faint;
+        switch (action) {
+        case CornerAction::Reset:
+            drawResetGlyph(p, button, ink);
+            break;
+        case CornerAction::Backdrop:
+            drawBackdropGlyph(p, button, backdropOn, ink);
+            break;
+        case CornerAction::Quit:
+            letter(p, PaperCopy::quitIcon, 11.8, button.adjusted(1.0, 2, -1.0, -2), ink, Qt::AlignCenter);
+            break;
         }
-        if (action == CornerAction::Mute) {
-            drawMuteGlyph(p, button.adjusted(1.0, 2, -1.0, -2), muted, isHot ? Pencil::graphite : faint, 11.5);
-            continue;
-        }
-        auto mark = QString::number(number);
-        if (action == CornerAction::Home)
-            mark = PaperCopy::homeIcon.toString();
-        else if (action == CornerAction::Reset)
-            mark = PaperCopy::resetIcon.toString();
-        else if (action == CornerAction::Quit)
-            mark = PaperCopy::quitIcon.toString();
-        const QColor ink = isCurrent ? QColor("#A6392E") : (isHot ? Pencil::graphite : faint);
-        letter(p, mark, 11.8, button.adjusted(1.0, 2, -1.0, -2), ink, Qt::AlignCenter);
     }
-
 }
 
 void drawWestHeading(QPainter &p, const LevelData &level, const QRectF &heading)
@@ -1267,32 +1268,27 @@ void drawWestHeading(QPainter &p, const LevelData &level, const QRectF &heading)
 }
 
 void drawControls(QPainter &p, Sheet sheet, const QSizeF &size, const WorldSimulation &world,
-                  Qt::Edges hover, std::optional<CornerAction> hoverAction, bool muted, bool backdropOn,
+                  Qt::Edges hover, std::optional<CornerAction> hoverAction, bool backdropOn,
                   const QRegion &dirty, RenderCache *cache, qreal scale)
 {
     if (sheet == Sheet::West) {
         const auto &level = world.level();
-        const bool prototype = level.number > stageCount && !level.isTutorial;
-        QRectF heading = SketchPainter::levelHeadingRect(size);
-        if (prototype && heading.width() < 48.0) {
-            const qreal resetLeft = PaperWindow::cornerButton(size, CornerAction::Reset).left();
-            heading = QRectF(12, 7, qBound(0.0, resetLeft - 18.0, 128.0), 18);
-        }
+        const QRectF heading = SketchPainter::levelHeadingRect(size);
         if (!cache || Handwriting::Audit::recording()) {
-            drawWestButtons(p, size, shownStageNumber(level), hoverAction, muted, backdropOn, prototype);
+            drawWestButtons(p, size, hoverAction, backdropOn);
             drawWestHeading(p, level, heading);
         } else {
             // The right pill depends on its distance from the edge. The heading only depends
             // on the portion of the logical width that its text can actually occupy.
-            const int buttonWidth = (prototype ? 4 : PaperWindow::buttonCount) * 12 + 8;
-            const QPointF anchor(size.width() - buttonWidth, 0);
+            const QPointF anchor(PaperWindow::cornerButton(size, PaperWindow::cornerActions.front()).left(), 0);
+            const qreal buttonWidth = size.width() - anchor.x();
             const QRectF buttons(-5, 0, buttonWidth + 5, 32);
             if (needsInk(p, dirty, buttons.translated(anchor))) {
-                const int variant = (muted ? 1 : 0) | (backdropOn ? 2 : 0) | (prototype ? 8 : 0);
+                const int variant = backdropOn ? 2 : 0;
                 const int active = hoverAction ? int(*hoverAction) + 1 : 0;
-                cache->sprite(p, anchor, buttons, {RenderLayer::Hud, quint64(level.number), sheet, buttons.size(), active, variant},
+                cache->sprite(p, anchor, buttons, {RenderLayer::Hud, 0, sheet, buttons.size(), active, variant},
                               scale, [&](QPainter &target) {
-                    drawWestButtons(target, QSizeF(buttonWidth, size.height()), shownStageNumber(level), hoverAction, muted, backdropOn, prototype);
+                    drawWestButtons(target, QSizeF(buttonWidth, size.height()), hoverAction, backdropOn);
                 });
             }
             const QRectF title(0, 0, heading.right() + 9, 32);
@@ -1301,6 +1297,8 @@ void drawControls(QPainter &p, Sheet sheet, const QSizeF &size, const WorldSimul
                               scale, [&](QPainter &target) { drawWestHeading(target, level, heading); });
             }
         }
+        if (level.isTutorial && !level.note.isEmpty())
+            letter(p, level.note, 14, QRectF(12, 32, size.width() - 24, 22), Pencil::graphite);
     } else if (isLens(sheet)) {
         if (world.level().inkPuzzle)
             drawInkLensOverlay(p, size, world);
@@ -2557,21 +2555,6 @@ void drawTitleHome(QPainter &p, const TitleWindow &title, qreal time, const QReg
         letter(p, title.buttonText(i), 20, visual.adjusted(32, 4, -12, -6), Pencil::graphite);
     }
 
-    // Bottom-left completion progress pill on the cover page.
-    const QRectF stamp(38, 334, 72, 24);
-    if (needsInk(p, dirty, stamp.adjusted(-4, -4, 4, 4))) {
-        const bool allDone = title.finishedCount() == title.levels().stages.size() && title.finishedCount() > 0;
-        p.save();
-        p.setPen(QPen(allDone ? QColor(174, 68, 57, 175) : QColor(122, 98, 76, 118), 0.9, Qt::DashLine));
-        p.setBrush(allDone ? QColor(217, 75, 67, 22) : QColor(250, 244, 230, 175));
-        p.drawRoundedRect(stamp, 4.5, 4.5);
-        p.restore();
-        const QString progress = QStringLiteral("%1/%2")
-            .arg(title.finishedCount()).arg(title.levels().stages.size());
-        letter(p, progress, 13.5, stamp.adjusted(6, 2, -6, -2),
-               allDone ? QColor("#AE4439") : QColor("#7B604B"), Qt::AlignCenter);
-    }
-
     if (needsInk(p, dirty, QRectF(273, 42, 294, 283)))
         drawDiorama(p, time, title.pokeAge(), title.pokeCount());
     drawTitleToggles(p, title, dirty);
@@ -2793,13 +2776,36 @@ void drawChapters(QPainter &p, const TitleWindow &title, bool cached, const QReg
 
         const QString stageNum = QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0'));
         letter(p, stageNum, 24.0,
-               QRectF(button.left() + 98, button.top() + 12, 86, 30), Pencil::graphite,
+               QRectF(button.left() + 98, button.top() + 12, 46, 30), Pencil::graphite,
                Qt::AlignLeft | Qt::AlignVCenter);
         p.save();
         p.setPen(QPen(highlighted ? QColor(186, 68, 54, 150) : QColor(122, 98, 76, 86), 1.0, Qt::SolidLine, Qt::RoundCap));
         p.drawLine(QPointF(button.left() + 98, button.bottom() - 12),
                    QPointF(button.left() + 144, button.bottom() - 12));
         p.restore();
+        const QRectF tutorial = title.logicalTutorialButtonRect(i);
+        if (!tutorial.isEmpty()) {
+            const bool hot = title.tutorialHovered(i);
+            const QRectF pill = tutorial.adjusted(1, 1.5, -1, -1.5);
+            const qreal radius = pill.height() / 2;
+            const qreal l = pill.left(), r = pill.right(), y = pill.center().y();
+            const qreal t = pill.top(), b = pill.bottom();
+            QPainterPath outline(QPointF(l + radius, t + 0.4));
+            outline.cubicTo(l + radius + 9, t - 0.3, r - radius - 8, t, r - radius, t + 0.2);
+            outline.cubicTo(r + 0.1, t + 0.2, r + 0.2, b - 0.5, r - radius, b - 0.3);
+            outline.cubicTo(r - radius - 8, b, l + radius + 9, b - 0.2, l + radius, b);
+            outline.cubicTo(l + 3.2, b, l, y + 5.5, l, y);
+            outline.cubicTo(l, y - 5.5, l + 3.8, t + 0.5, l + radius, t + 0.4);
+            outline.closeSubpath();
+
+            p.save();
+            p.setBrush(hot ? QColor("#F7E4D7") : QColor("#FCF2E4"));
+            p.setPen(QPen(hot ? QColor(175, 71, 54, 220) : QColor(135, 101, 76, 135), hot ? 1.0 : 0.75));
+            p.drawPath(outline);
+            letter(p, PaperCopy::tutorial, 13.5, pill.adjusted(6, 2, -6, -2),
+                   hot ? QColor("#933D30") : QColor("#735541"), Qt::AlignCenter);
+            p.restore();
+        }
         if (title.chapterFinished(i)) {
             const QRectF stamp(button.right() - 32, button.center().y() - 12, 24, 24);
             p.save();
@@ -2831,9 +2837,8 @@ bool SketchPainter::supportsInterface()
 {
     constexpr std::array copy{
         PaperCopy::product, PaperCopy::coverFirst, PaperCopy::coverSecond, PaperCopy::start, PaperCopy::resume,
-        PaperCopy::chapters, PaperCopy::quit, PaperCopy::chapterHeading, PaperCopy::back,
-        PaperCopy::home, PaperCopy::replay, PaperCopy::complete, PaperCopy::incomplete, PaperCopy::homeIcon,
-        PaperCopy::quitIcon, PaperCopy::resetIcon, PaperCopy::muteIcon, PaperCopy::sealText
+        PaperCopy::chapters, PaperCopy::quit, PaperCopy::chapterHeading, PaperCopy::tutorial, PaperCopy::back,
+        PaperCopy::complete, PaperCopy::homeIcon, PaperCopy::quitIcon, PaperCopy::resetIcon, PaperCopy::muteIcon
     };
     for (const auto text : copy)
         if (!Handwriting::isSupported(text))
@@ -2843,7 +2848,7 @@ bool SketchPainter::supportsInterface()
 
 QRectF SketchPainter::levelHeadingRect(const QSizeF &paperSize)
 {
-    const qreal buttonLeft = PaperWindow::cornerButton(paperSize, CornerAction::Home).left();
+    const qreal buttonLeft = PaperWindow::cornerButton(paperSize, PaperWindow::cornerActions.front()).left();
     return QRectF(12, 7, qBound(0.0, buttonLeft - 22, 128.0), 18);
 }
 
@@ -3169,7 +3174,7 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
 void SketchPainter::paint(QPainter &p, Sheet sheet, const QRectF &content,
                           const WorldSimulation &world, Qt::Edges hover,
                           const SketchVfx *vfx, std::optional<CornerAction> hoverAction,
-                          bool muted, bool backdropOn, RenderCache *cache, qreal rasterScale, const QRegion &dirty,
+                          bool /*muted*/, bool backdropOn, RenderCache *cache, qreal rasterScale, const QRegion &dirty,
                           bool isolatedLens, bool hoverClip)
 {
     p.save();
@@ -3272,7 +3277,7 @@ void SketchPainter::paint(QPainter &p, Sheet sheet, const QRectF &content,
         cache->notePaperWork(2, work.nsecsElapsed());
         work.start();
     }
-    drawControls(p, sheet, local.size(), world, hover, hoverAction, muted, backdropOn, dirty, cache, rasterScale);
+    drawControls(p, sheet, local.size(), world, hover, hoverAction, backdropOn, dirty, cache, rasterScale);
     if (sheet == Sheet::West && (world.level().inkPuzzle || world.level().verso)) {
         if (world.completed() && world.level().number > stageCount && !world.level().isTutorial)
             drawInkCompletionCard(p, local.size(), world.level().goalStyle, world.time());
@@ -3316,70 +3321,6 @@ void SketchPainter::paintTitle(QPainter &p, const TitleWindow &title, qreal time
     p.restore();
 }
 
-QSize SketchPainter::journalSize()
-{
-    return {480, 310};
-}
-
-QRect SketchPainter::journalButtonRect(int index)
-{
-    return {30 + index * 216, 253, 204, 34};
-}
-
-void SketchPainter::paintJournal(QPainter &p, const QList<LevelData> &levels, const QSet<int> &finished)
-{
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing);
-    const QRectF bounds(QPointF(), journalSize());
-    drawPaper(p, Sheet::West, bounds, 0);
-    // Decorative double sketchbook frame + tiny masking tape accents.
-    p.setPen(QPen(QColor(112, 90, 68, 64), 0.8));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(bounds.adjusted(8, 8, -8, -8));
-    Pencil::tape(p, QRectF(-6, 4, 28, 10), -34.0, 33u);
-    Pencil::tape(p, QRectF(bounds.width() - 22, 4, 28, 10), 34.0, 57u);
-
-    letter(p, PaperCopy::product, 27, QRectF(30, 18, 346, 34), Pencil::graphite);
-    const QString count = QStringLiteral("%1/%2").arg(finished.size()).arg(levels.size());
-    letter(p, count, 15, QRectF(386, 24, 62, 22), QColor("#8A4E40"), Qt::AlignRight | Qt::AlignVCenter);
-    Pencil::stroke(p, {{30, 59}, {174, 58}, {277, 59}, {450, 58}},
-                   0, 747, QColor(159, 61, 50, 168), false);
-
-    const int rowPitch = levels.size() > nativeStageCount ? 43 : 52;
-    for (qsizetype stage = 0; stage < levels.size(); ++stage) {
-        const qreal top = 78 + (stage / 2) * rowPitch;
-        const qreal left = 30 + (stage % 2) * 216;
-        const bool won = finished.contains(stage);
-        if (won) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(217, 75, 67, 16));
-            p.drawRoundedRect(QRectF(left - 2, top - 2, 206, 32), 4, 4);
-        }
-        letter(p, won ? PaperCopy::complete : PaperCopy::incomplete, 17.5, QRectF(left, top, 24, 28),
-               won ? QColor("#AE4439") : QColor("#88735C"), Qt::AlignCenter);
-        const QString stageNum = QStringLiteral("%1").arg(levels[stage].number, 2, 10, QLatin1Char('0'));
-        letter(p, stageNum, 18.0, QRectF(left + 32, top, 168, 28), Pencil::graphite, Qt::AlignLeft | Qt::AlignVCenter);
-        Pencil::stroke(p, {{left, top + 34}, {left + 98, top + 33.5}, {left + 202, top + 34}},
-                       0, 277 + quint32(stage), QColor(98, 76, 52, 50), false);
-    }
-
-    // Hand-drawn red circular completion seal stamp when all stages are cleared!
-    if (finished.size() == levels.size() && !levels.isEmpty()) {
-        p.save();
-        p.translate(418, 224);
-        p.rotate(-12.0);
-        const QRectF ring(-24, -24, 48, 48);
-        p.setPen(QPen(QColor(174, 68, 57, 175), 1.6));
-        p.setBrush(QColor(217, 75, 67, 22));
-        p.drawEllipse(ring);
-        p.setPen(QPen(QColor(174, 68, 57, 125), 0.9, Qt::DashLine));
-        p.drawEllipse(ring.adjusted(4, 4, -4, -4));
-        p.restore();
-        letter(p, PaperCopy::sealText, 13.5, QRectF(396, 214, 44, 20), QColor("#AE4439"), Qt::AlignCenter);
-    }
-    p.restore();
-}
-
 void SketchPainter::paintDeskMat(QPainter &p, const QRect &bounds, bool withFrame)
 {
     p.save();
@@ -3414,17 +3355,6 @@ void SketchPainter::paintDeskMat(QPainter &p, const QRect &bounds, bool withFram
     p.restore();
 }
 
-void SketchPainter::paintJournalButton(QPainter &p, const QRectF &rect, QStringView label, bool highlighted, bool down)
-{
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing);
-    if (down)
-        p.fillRect(rect, QColor(136, 103, 72, 42));
-    drawTitleButton(p, rect.adjusted(1, 1, -1, -1), highlighted || down);
-    letter(p, label, 18, rect.adjusted(12, 3, -12, -5), Pencil::graphite, Qt::AlignCenter);
-    p.restore();
-}
-
 QImage SketchPainter::glyphSheet(const QSize &size)
 {
     QImage image(size, QImage::Format_ARGB32_Premultiplied);
@@ -3445,22 +3375,6 @@ QImage SketchPainter::glyphSheet(const QSize &size)
     }
     letter(p, PaperCopy::product, 24, QRectF(50, size.height() - 86, size.width() - 100, 34),
            Pencil::graphite, Qt::AlignCenter);
-    return image;
-}
-
-QImage SketchPainter::journalDesktop(const QSize &size, const QList<LevelData> &levels, const QSet<int> &finished)
-{
-    QImage image(size, QImage::Format_ARGB32_Premultiplied);
-    QPainter p(&image);
-    drawDesktop(p, size);
-    const auto journal = journalSize();
-    const qreal scale = qMin((size.width() - 140.0) / journal.width(), (size.height() - 108.0) / journal.height());
-    p.translate((QPointF(size.width(), size.height()) - QPointF(journal.width(), journal.height()) * scale) / 2);
-    p.scale(scale, scale);
-    drawPaperShadow(p, journal);
-    paintJournal(p, levels, finished);
-    paintJournalButton(p, journalButtonRect(0), PaperCopy::home, true);
-    paintJournalButton(p, journalButtonRect(1), PaperCopy::replay, false);
     return image;
 }
 

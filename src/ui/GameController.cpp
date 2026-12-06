@@ -1,15 +1,11 @@
 #include "ui/GameController.h"
 
-#include "render/SketchPainter.h"
 #include "ui/BackdropWindow.h"
 #include "ui/PaperWindow.h"
 #include "ui/TitleWindow.h"
 
-#include <QAbstractButton>
 #include <QApplication>
 #include <QCoreApplication>
-#include <QDialog>
-#include <QKeyEvent>
 #include <QScreen>
 #include <QtMath>
 #include <algorithm>
@@ -40,84 +36,6 @@ qreal computeDisplayScale(const QSize &workSize)
     return qBound(1.0, qMin(sx, sy), 1.65);
 }
 
-QRect scaleRect(const QRect &rect, qreal scale)
-{
-    const int l = qRound(rect.left() * scale);
-    const int t = qRound(rect.top() * scale);
-    const int r = qRound((rect.left() + rect.width()) * scale);
-    const int b = qRound((rect.top() + rect.height()) * scale);
-    return QRect(l, t, qMax(1, r - l), qMax(1, b - t));
-}
-
-class JournalButton final : public QAbstractButton {
-public:
-    JournalButton(QStringView label, const QRect &logicalGeometry, qreal scale,
-                  GameController &controller, QWidget *parent)
-        : QAbstractButton(parent), m_logicalSize(logicalGeometry.size()), m_controller(controller)
-    {
-        setText(label.toString());
-        setGeometry(scaleRect(logicalGeometry, scale));
-        setFocusPolicy(Qt::StrongFocus);
-        setAttribute(Qt::WA_Hover);
-        setCursor(Qt::PointingHandCursor);
-    }
-
-protected:
-    void enterEvent(QEnterEvent *event) override
-    {
-        m_controller.playUiHover();
-        QAbstractButton::enterEvent(event);
-    }
-
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        painter.scale(qreal(width()) / m_logicalSize.width(), qreal(height()) / m_logicalSize.height());
-        SketchPainter::paintJournalButton(painter, QRectF(QPointF(), m_logicalSize), text(),
-                                          underMouse() || hasFocus(), isDown());
-    }
-
-    void keyPressEvent(QKeyEvent *event) override
-    {
-        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            event->accept();
-            if (!event->isAutoRepeat())
-                click();
-        } else {
-            QAbstractButton::keyPressEvent(event);
-        }
-    }
-
-private:
-    QSize m_logicalSize;
-    GameController &m_controller;
-};
-
-class Journal final : public QDialog {
-public:
-    Journal(QWidget &parent, const QList<LevelData> &levels, const QSet<int> &finished, qreal scale)
-        : QDialog(&parent, Qt::Dialog | Qt::FramelessWindowHint), m_levels(levels), m_finished(finished)
-    {
-        setWindowTitle(PaperCopy::product.toString());
-        setWindowModality(Qt::ApplicationModal);
-        const QSize logical = SketchPainter::journalSize();
-        setFixedSize(qRound(logical.width() * scale), qRound(logical.height() * scale));
-        setAttribute(Qt::WA_OpaquePaintEvent);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        const QSize logical = SketchPainter::journalSize();
-        painter.scale(qreal(width()) / logical.width(), qreal(height()) / logical.height());
-        SketchPainter::paintJournal(painter, m_levels, m_finished);
-    }
-
-private:
-    const QList<LevelData> &m_levels;
-    const QSet<int> &m_finished;
-};
 }
 
 GameController::GameController(Levels levels, QRect workArea)
@@ -269,7 +187,7 @@ void GameController::startVersoFinale(bool animate)
 
 void GameController::requestVersoFlip()
 {
-    if (m_screen == AppScreen::Playing && m_world.level().verso && !(m_journal && m_journal->isVisible()))
+    if (m_screen == AppScreen::Playing && m_world.level().verso)
         m_pendingVersoFlip = true;
 }
 
@@ -284,8 +202,6 @@ void GameController::toggleMute()
     m_sound.toggleMuted();
     if (m_title && m_title->isVisible())
         m_title->updateToggles();
-    if (m_screen == AppScreen::Playing)
-        window(Sheet::West).updateControls();
 }
 
 void GameController::toggleBackdrop()
@@ -321,8 +237,6 @@ void GameController::syncBackdropShadows()
                 rects.append(w.geometry());
         }
     }
-    if (m_journal && m_journal->isVisible())
-        rects.append(m_journal->geometry());
     m_backdrop->setShadowRects(rects);
 }
 
@@ -330,10 +244,6 @@ void GameController::refocusActive()
 {
     if (m_backdropEnabled && m_backdrop && m_backdrop->isVisible())
         m_backdrop->lower();
-    if (m_journal && m_journal->isVisible()) {
-        focusWindow(*m_journal);
-        return;
-    }
     if (m_screen != AppScreen::Playing) {
         if (m_title && m_title->isVisible())
             focusWindow(*m_title);
@@ -411,11 +321,8 @@ void GameController::showHome()
         for (Sheet sheet : sheets)
             window(sheet).cancelDrag();
         m_turnPage = 0;
-        // Completion is recorded on the flag tick and remains visible in the chapter list.
-        m_hasPausedSession = true;
+        m_hasPausedSession = !m_world.completed();
     }
-    if (m_journal)
-        m_journal->hide();
     showTitle(AppScreen::TitleHome);
     for (Sheet sheet : sheets)
         window(sheet).hide();
@@ -452,8 +359,6 @@ void GameController::showPlaying()
         m_backdrop->show();
         m_backdrop->lower();
     }
-    if (m_journal)
-        m_journal->hide();
     for (Sheet sheet : sheets)
         if (window(sheet).isVisible())
             window(sheet).raise();
@@ -468,12 +373,12 @@ void GameController::showPlaying()
         scheduleStep();
 }
 
-void GameController::selectStage(int stage)
+void GameController::selectStage(int stage, bool withTutorial)
 {
     if (isStandalone() || stage < 0 || stage >= m_levels.stages.size())
         return;
     m_stage = stage;
-    if (const auto tutorial = createStageTutorial(stage))
+    if (const auto tutorial = withTutorial ? createStageTutorial(stage) : std::nullopt)
         loadStage(*tutorial);
     else
         loadStage(m_levels.stages[stage]);
@@ -483,10 +388,8 @@ void GameController::reloadStage()
 {
     if (isStandalone())
         resetInkPrototype();
-    else if (isStageTutorial())
-        selectStage(m_stage);
     else
-        loadStage(m_levels.stages[m_stage]);
+        selectStage(m_stage, isStageTutorial());
 }
 
 void GameController::loadStage(const LevelData &level)
@@ -494,7 +397,7 @@ void GameController::loadStage(const LevelData &level)
     stopClock();
     ++m_sceneGeneration;
     m_turnPage = 0;
-    m_nextStagePending = m_tutorialDonePending = m_journalPending = m_configurePapers = false;
+    m_nextStagePending = m_tutorialDonePending = m_configurePapers = false;
     m_pendingLensRelease = false;
     m_pendingVersoFlip = false;
     m_pendingInteract = false;
@@ -514,33 +417,11 @@ void GameController::loadStage(const LevelData &level)
 
 void GameController::cornerActivated(CornerAction action)
 {
-    if (m_screen != AppScreen::Playing || (m_journal && m_journal->isVisible()))
+    if (m_screen != AppScreen::Playing)
         return;
-    if (isStandalone()) {
-        switch (action) {
-        case CornerAction::Reset: resetInkPrototype(); break;
-        case CornerAction::Backdrop: toggleBackdrop(); break;
-        case CornerAction::Mute: toggleMute(); break;
-        case CornerAction::Quit: requestQuit(); break;
-        default: break;
-        }
-        return;
-    }
     switch (action) {
-    case CornerAction::Home: showHome(); break;
-    case CornerAction::Stage1:
-    case CornerAction::Stage2:
-    case CornerAction::Stage3:
-    case CornerAction::Stage4:
-    case CornerAction::Stage5:
-    case CornerAction::Stage6:
-    case CornerAction::Stage7:
-    case CornerAction::Stage8:
-        selectStage(static_cast<int>(action) - static_cast<int>(CornerAction::Stage1));
-        break;
     case CornerAction::Reset: reloadStage(); break;
     case CornerAction::Backdrop: toggleBackdrop(); break;
-    case CornerAction::Mute: toggleMute(); break;
     case CornerAction::Quit: requestQuit(); break;
     }
 }
@@ -553,8 +434,6 @@ void GameController::requestQuit()
     m_title->hide();
     for (Sheet sheet : sheets)
         window(sheet).hide();
-    if (m_journal)
-        m_journal->hide();
     qApp->quit();
 }
 
@@ -585,7 +464,7 @@ void GameController::applyLayout(const LevelLayout &layout)
 
 void GameController::requestPaper(Sheet sheet, PaperState target, bool translation)
 {
-    if (m_screen != AppScreen::Playing || (m_journal && m_journal->isVisible()))
+    if (m_screen != AppScreen::Playing)
         return;
     if (translation && m_world.level().paper(sheet).fixed)
         return;
@@ -755,7 +634,7 @@ void GameController::onPaperReleased(Sheet sheet)
 
 void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
 {
-    if (autoRepeat || m_screen != AppScreen::Playing || (m_journal && m_journal->isVisible()))
+    if (autoRepeat || m_screen != AppScreen::Playing)
         return;
     if (!pressed) {
         m_keys.remove(key);
@@ -831,7 +710,7 @@ void GameController::advanceElapsed(qint64 nanos)
         m_beforeFrame();
     bool hasFrame = false;
     while (m_stepUnits >= stepUnits && scene == m_sceneGeneration && m_screen == AppScreen::Playing
-           && !m_nextStagePending && !m_tutorialDonePending && !m_journalPending) {
+           && !m_nextStagePending && !m_tutorialDonePending) {
         m_stepUnits -= stepUnits;
         if (m_beforeStep)
             m_beforeStep();
@@ -842,8 +721,6 @@ void GameController::advanceElapsed(qint64 nanos)
             presentFrame();
         else
             hasFrame = true;
-        if (m_journal && m_journal->isVisible())
-            break;
     }
     if (hasFrame && scene == m_sceneGeneration)
         presentFrame();
@@ -851,7 +728,7 @@ void GameController::advanceElapsed(qint64 nanos)
 
 StepEvents GameController::fixedStep()
 {
-    if (m_screen != AppScreen::Playing || (m_journal && m_journal->isVisible()))
+    if (m_screen != AppScreen::Playing)
         return {};
     const auto events = simulateStep();
     presentFrame();
@@ -966,7 +843,7 @@ StepEvents GameController::simulateStep()
     } else if (events.completed && !isStandalone()) {
         m_finishedStages.insert(m_stage);
         if (m_stage + 1 == m_levels.stages.size())
-            m_journalPending = true;
+            m_nextStagePending = true;
         else if (m_animate)
             m_turnPage = 62;
     }
@@ -979,53 +856,15 @@ void GameController::presentFrame()
         loadStage(m_levels.stages[m_stage]);
         return;
     }
-    if (std::exchange(m_nextStagePending, false)) {
-        selectStage(m_stage + 1);
+    const bool advanceStage = std::exchange(m_nextStagePending, false);
+    if (advanceStage && m_stage + 1 < m_levels.stages.size()) {
+        selectStage(m_stage + 1, true);
         return;
     }
     if (std::exchange(m_configurePapers, false))
         for (Sheet sheet : sheets)
             window(sheet).configure(m_world.level().paper(sheet));
     applyLayout(m_world.layout());
-    if (std::exchange(m_journalPending, false))
-        showJournal();
-}
-
-void GameController::showJournal()
-{
-    stopClock();
-    m_keys.clear();
-    m_jump = false;
-    for (Sheet sheet : sheets)
-        window(sheet).cancelDrag();
-    if (!m_journal) {
-        m_journal = std::make_unique<Journal>(window(Sheet::West), m_levels.stages, m_finishedStages, m_displayScale);
-        auto *home = new JournalButton(PaperCopy::home, SketchPainter::journalButtonRect(0),
-                                       m_displayScale, *this, m_journal.get());
-        auto *replay = new JournalButton(PaperCopy::replay, SketchPainter::journalButtonRect(1),
-                                         m_displayScale, *this, m_journal.get());
-        QWidget::setTabOrder(home, replay);
-        connect(home, &QAbstractButton::clicked, this, [this] {
-            playUiClick();
-            showHome();
-        });
-        connect(replay, &QAbstractButton::clicked, this, [this] {
-            playUiClick();
-            selectStage(0);
-        });
-        connect(m_journal.get(), &QDialog::rejected, this, &GameController::showHome);
-    }
-    const QPoint position = screenRect(m_world.window(Sheet::West)).center() - m_journal->rect().center();
-    m_journal->move(qBound(m_workArea.left(), position.x(),
-                           qMax(m_workArea.left(), m_workArea.right() - m_journal->width() + 1)),
-                    qBound(m_workArea.top(), position.y(),
-                           qMax(m_workArea.top(), m_workArea.bottom() - m_journal->height() + 1)));
-    focusWindow(*m_journal);
-    syncBackdropShadows();
-    m_journal->findChild<QAbstractButton *>()->setFocus();
-}
-
-QImage GameController::journalPreview(const QSize &size) const
-{
-    return SketchPainter::journalDesktop(size, m_levels.stages, m_finishedStages);
+    if (advanceStage)
+        showHome();
 }

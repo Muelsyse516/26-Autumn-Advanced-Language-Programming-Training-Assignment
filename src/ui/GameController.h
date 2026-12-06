@@ -13,8 +13,6 @@
 #include <memory>
 #include <functional>
 
-class QDialog;
-class QImage;
 class BackdropWindow;
 class PaperWindow;
 class TitleWindow;
@@ -60,7 +58,7 @@ public:
     void playFromTitle();
     void titleEscape();
     void keyChanged(int key, bool pressed, bool autoRepeat);
-    void selectStage(int stage);
+    void selectStage(int stage, bool withTutorial = false);
     void cornerActivated(CornerAction action);
     void toggleMute();
     void toggleBackdrop();
@@ -94,7 +92,6 @@ public:
     QRect screenRect(const QRectF &virtualRect) const;
     const PaperState &requestedPaper(Sheet sheet) const { return m_requested[sheetIndex(sheet)]; }
     QPoint workOrigin() const { return m_workArea.topLeft(); }
-    QImage journalPreview(const QSize &size) const;
     RenderCache *renderCache() { return m_legacyRendering ? nullptr : &m_cache; }
     bool legacyRendering() const { return m_legacyRendering; }
     quint64 sceneGeneration() const { return m_sceneGeneration; }
@@ -114,7 +111,6 @@ private:
     void stopClock();
     StepEvents simulateStep();
     void presentFrame();
-    void showJournal();
     qreal stereoPan(qreal worldX) const;
 
     Levels m_levels;
@@ -131,7 +127,6 @@ private:
     SoundEngine m_sound;
     QSet<int> m_keys;
     QSet<int> m_finishedStages;
-    std::unique_ptr<QDialog> m_journal;
     QTimer m_timer;
     QElapsedTimer m_clock;
     qint64 m_lastStepNanos = 0;
@@ -142,7 +137,6 @@ private:
     bool m_configurePapers = false;
     bool m_nextStagePending = false;
     bool m_tutorialDonePending = false;
-    bool m_journalPending = false;
     FrameTiming *m_frameTiming = nullptr;
     std::function<void()> m_beforeFrame;
     std::function<void()> m_beforeStep;

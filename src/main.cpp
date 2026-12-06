@@ -6,11 +6,9 @@
 #include "ui/PaperWindow.h"
 #include "ui/TitleWindow.h"
 
-#include <QAbstractButton>
 #include <QApplication>
 #include <QDataStream>
 #include <QDebug>
-#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -96,7 +94,7 @@ constexpr std::array shotNames{
     "04_scale.png", "05_mirror.png", "06_hub.png"
 };
 constexpr std::array newShotNames{
-    "00_title.png", "00_chapters.png", "00_glyph_sheet.png", "06_journal.png"
+    "00_title.png", "00_chapters.png", "00_glyph_sheet.png"
 };
 
 void require(bool condition, const QString &message)
@@ -107,10 +105,11 @@ void require(bool condition, const QString &message)
 
 class TextAudit final : public QPaintDevice {
 public:
-    explicit TextAudit(const QSize &size) : m_size(size) {}
+    explicit TextAudit(const QSize &size, const QRectF &pathArea = {}) : m_size(size), m_engine(pathArea) {}
 
     QPaintEngine *paintEngine() const override { return &m_engine; }
     int systemTextCalls() const { return m_engine.textCalls; }
+    const QList<QPainterPath> &paths() const { return m_engine.paths; }
 
 protected:
     int metric(PaintDeviceMetric kind) const override
@@ -129,16 +128,28 @@ protected:
 private:
     class Engine final : public QPaintEngine {
     public:
-        Engine() : QPaintEngine(AllFeatures) {}
+        explicit Engine(const QRectF &area) : QPaintEngine(AllFeatures), m_area(area) {}
         Type type() const override { return User; }
         bool begin(QPaintDevice *) override { return true; }
         bool end() override { return true; }
-        void updateState(const QPaintEngineState &) override {}
+        void updateState(const QPaintEngineState &state) override { m_transform = state.transform(); }
         void drawPixmap(const QRectF &, const QPixmap &, const QRectF &) override {}
-        void drawPath(const QPainterPath &) override {}
+        void drawPath(const QPainterPath &path) override
+        {
+            if (m_area.isEmpty())
+                return;
+            const auto mapped = m_transform.map(path);
+            if (m_area.contains(mapped.boundingRect()))
+                paths.append(mapped);
+        }
         void drawPolygon(const QPointF *, int, PolygonDrawMode) override {}
         void drawTextItem(const QPointF &, const QTextItem &) override { ++textCalls; }
         int textCalls = 0;
+        QList<QPainterPath> paths;
+
+    private:
+        QRectF m_area;
+        QTransform m_transform;
     };
 
     QSize m_size;
@@ -156,45 +167,6 @@ void assertPainted(const TextAudit &device, const Handwriting::Audit &ink,
     }
     require(actual == expected,
             QStringLiteral("%1 painted [%2] instead of [%3]").arg(scene, actual.join(" | "), expected.join(" | ")));
-}
-
-void assertJournal(QDialog &journal, const Levels &levels, const QSet<int> &finished, qreal scale)
-{
-    const QSize logical = SketchPainter::journalSize();
-    const QSize expectedSize(qRound(logical.width() * scale), qRound(logical.height() * scale));
-    require(journal.windowTitle() == QStringLiteral("The World in Windows")
-            && journal.windowFlags().testFlag(Qt::FramelessWindowHint) && journal.isModal()
-            && QApplication::activeModalWidget() == &journal && journal.size() == expectedSize,
-            "journal title, frameless geometry or active modality is wrong");
-    TextAudit device(journal.size());
-    QPainter painter(&device);
-    Handwriting::Audit ink;
-    journal.render(&painter);
-    painter.end();
-    QStringList expected{QStringLiteral("The World in Windows"),
-                         QStringLiteral("%1/%2").arg(finished.size()).arg(levels.stages.size())};
-    for (qsizetype i = 0; i < levels.stages.size(); ++i) {
-        expected.append(finished.contains(i) ? QStringLiteral("✓") : QStringLiteral("○"));
-        expected.append(levels.stages[i].title);
-    }
-    if (finished.size() == levels.stages.size() && !levels.stages.isEmpty())
-        expected.append(QStringLiteral("完结"));
-    expected << QStringLiteral("返回主页") << QStringLiteral("再玩一次");
-    assertPainted(device, ink, expected, "journal");
-    const auto &records = ink.records();
-    const qreal buttonTop = SketchPainter::journalButtonRect(0).top() * scale;
-    QList<QRectF> entries;
-    for (qsizetype stage = 0; stage < levels.stages.size(); ++stage) {
-        const auto &mark = records[2 + stage * 2].inkBounds;
-        const auto &name = records[3 + stage * 2].inkBounds;
-        const QRectF entry = mark.united(name);
-        require(mark.right() < name.left() && QRectF(journal.rect()).contains(entry)
-                && entry.bottom() < buttonTop + 1.0,
-                "journal marks and chapter names overlap or clip");
-        for (const auto &previous : entries)
-            require(!entry.intersects(previous), "journal chapter entries overlap");
-        entries.append(entry);
-    }
 }
 
 bool closeTo(qreal a, qreal b)
@@ -438,7 +410,9 @@ public:
     {
         auto target = game.requestedPaper(sheet);
         QPointF delta;
-        if (edge == Qt::RightEdge)
+        if (edge == Qt::LeftEdge)
+            delta.setX(coordinate - target.cropRect.left());
+        else if (edge == Qt::RightEdge)
             delta.setX(coordinate - target.cropRect.right());
         else if (edge == Qt::TopEdge)
             delta.setY(coordinate - target.cropRect.top());
@@ -452,7 +426,7 @@ public:
     void fold(int dy)
     {
         const QRectF west = world().window(Sheet::West);
-        movePaper(Sheet::East, {west.right() + 16, origin().y() + dy});
+        movePaper(Sheet::East, {west.right() + 8, origin().y() + dy});
         check(!world().seams().isEmpty() && closeTo(world().window(Sheet::East).left(), west.right())
               && closeTo(origin(Sheet::East).y() - origin().y(), dy), "fold did not magnetically align");
     }
@@ -668,78 +642,52 @@ void verifyWindows(Run &run, const QDir &directory, QTextStream &out)
               && closeTo(run.crate().top(), 0), "refolding removed continuous lens coverage");
     run.finish();
     shot(directory, run);
-    run.check(QApplication::activeModalWidget() == nullptr, "stage 3 opened the finale journal");
+    run.check(run.game.screen() == AppScreen::Playing, "stage 3 left the active game");
     out << "PASS Stage 3  853x440 layout, reverse wall, y=260 transport, fixed Lens through refold and flag" << Qt::endl;
-}
-
-void verifyJournal(Run &run, const Levels &levels, const QDir &directory)
-{
-    QDialog *journal = nullptr;
-    for (auto *widget : QApplication::topLevelWidgets()) {
-        auto *dialog = qobject_cast<QDialog *>(widget);
-        if (dialog && dialog->isVisible() && dialog->windowTitle() == QStringLiteral("The World in Windows"))
-            journal = dialog;
-    }
-    run.check(journal != nullptr, "Windows journal did not show the six completed stages");
-    assertFocus(*journal);
-    assertJournal(*journal, levels, {0, 1, 2, 3, 4, 5}, run.game.displayScale());
-    saveCapture(directory, newShotNames[3], run.game.journalPreview(captureSize));
-    tap(*QApplication::focusWidget(), Qt::Key_Escape);
-    assertTitle(run.game, AppScreen::TitleHome);
-    require(!journal->isVisible() && run.game.titleWindow().buttonText(0) == QStringLiteral("开始游戏"),
-            "journal Esc left a dialog or resumed a completed game");
-    run.game.start(false);
 }
 
 void verifyScale(Run &run, const QDir &directory, QTextStream &out)
 {
     run.stage(4);
-    run.check(run.crop(Sheet::West, Qt::RightEdge, 452, true).reset == ResetReason::Spikes,
-              "closed attic chute let the premature right crop bypass the spike");
-    run.crop(Sheet::West, Qt::BottomEdge, 368);
-    run.check(!run.world().laserSegments().isEmpty()
-              && run.ticks(20, 0, true, true) == ResetReason::Laser,
-              "uncropped red laser did not stop the floor jump");
-    run.crop(Sheet::West, Qt::RightEdge, 566);
-    run.check(run.world().laserSegments().isEmpty(), "right crop did not cut off the red nozzle");
-    run.crop(Sheet::West, Qt::RightEdge, 606);
-    run.check(run.world().laserSegments().isEmpty(), "room for the crate jump exposed the nozzle");
-    run.check(closeTo(run.crate(1).left(), 534) && closeTo(run.crate().left(), 528),
-              "small crop did not free only the lower crate");
-    run.crop(Sheet::West, Qt::BottomEdge, 370);
-    // Match the ledges so a rolling crate can traverse both lips of the cropped pit.
-    run.crop(Sheet::West, Qt::BottomEdge, 368);
-    run.walk(1, [&] { return run.player().right() >= run.crate(1).left() - 2; }, "approach lower crate");
-    run.ticks(25, 1, true);
-    run.ticks(25);
-    run.walk(-1, [&] { return run.world().pressed("B"); }, "lower crate did not open the attic chute");
-    run.check(run.world().pressed("B") && !run.world().pressed("A"), "lower crate did not open the attic chute");
-    run.crop(Sheet::West, Qt::RightEdge, 470);
-    run.ticks(48);
-    run.check(run.world().pressed("A") && closeTo(run.crate().left(), 438) && closeTo(run.crate().bottom(), 260),
-              "attic crate did not fall through the chute onto A");
+    run.place(Sheet::Lens, run.origin(Sheet::West));
+    run.check(run.ticks(90, 0, false, true) == ResetReason::Spikes,
+              "Stage 4 unsafe ceiling lane failed to reset");
 
-    run.ticks(40, -1);
-    run.ticks(28, -1, true);
-    run.ticks(20);
-    run.check(!run.world().pressed("B") && run.crate(1).right() < 124 && run.player().right() < 124,
-              "lower crate and player did not enter the lift shaft");
-    run.crop(Sheet::West, Qt::BottomEdge, 0);
-    run.check(closeTo(run.world().paper(Sheet::West).cropRect.bottom(), 260) && run.world().pressed("A"),
-              "requested over-lift moved the border above Floor 2 or released A");
-    run.ticks(22, 0, true);
-    run.check(run.player().bottom() > 148 && run.player().bottom() < 169,
-              "a jump from the lift floor alone reached Floor 3");
-    run.ticks(24);
-    run.ticks(31, 1);
-    run.ticks(6, 0, true);
-    run.ticks(8, 1);
-    run.ticks(32);
-    run.check(closeTo(run.player().bottom(), run.crate(1).top()), "player did not land on the stepping crate");
-    run.ticks(15, 0, true);
-    run.finish();
+    run.stage(4);
+    run.crop(Sheet::West, Qt::LeftEdge, 119);
+    run.lensWidth(70);
+    run.place(Sheet::Lens, run.origin(Sheet::West) + QPointF(105, 0));
+    run.ticks(70);
+    run.check(run.world().pressed("A"), "Stage 4 west lift was not engaged");
+
+    run.place(Sheet::West, {run.world().window(Sheet::West).left(), 12});
+    run.place(Sheet::East, run.origin(Sheet::West) + QPointF(350, 117));
+    run.walk(1, [&] { return run.world().player().owner == Sheet::East && run.player().left() >= 92; },
+             "player did not cross into East");
+    run.check(run.world().crate(1).owner == Sheet::East, "Stage 4 transfer crate missing");
+
+    run.place(Sheet::East, {run.origin(Sheet::East).x(), 12});
+    run.place(Sheet::Lens, run.origin(Sheet::East) + QPointF(114, 0));
+    run.ticks(75);
+    run.check(!run.world().pressed("A") && run.world().pressed("B"), "Stage 4 lift handover failed");
+
+    run.crop(Sheet::Lens, Qt::BottomEdge, 116);
+    run.walk(1, [&] { return run.player().left() >= 289; }, "could not cross East top deck");
+    run.ticks(55);
+    run.check(closeTo(run.player().bottom(), 275), "missed East basement");
+    run.walk(-1, [&] { return run.world().pressed("C"); }, "basement cargo failed to hold C");
+
+    run.place(Sheet::West, {run.world().window(Sheet::West).left(), run.origin(Sheet::East).y() + 97});
+    run.ticks(2);
+    run.ticks(1, -1, true);
+    run.walk(-1, [&] { return run.player().left() <= 46; }, "could not climb East step");
+    run.ticks(38);
+    run.check(run.world().pressed("B") && run.world().pressed("C"), "return doors lost power");
+    run.walk(-1, [&] { return run.world().completed() || (run.world().player().owner == Sheet::West && run.player().left() <= 160); },
+             "could not reach Stage 4 flag");
+    run.check(run.world().completed(), "Stage 4 flag missed");
     shot(directory, run);
-    out << "PASS Stage 4  red laser hit and border cutoff, attic chute, crate-only stair and flag" << Qt::endl;
+    out << "PASS Stage 4  Gravity Exchange (West L-crop, ceiling A/B handover, basement C, return seam and flag)" << Qt::endl;
 }
 
 void verifyMirror(Run &run, const QDir &directory, QTextStream &out)
@@ -791,16 +739,17 @@ void verifyMirror(Run &run, const QDir &directory, QTextStream &out)
     run.crop(Sheet::Lens, Qt::RightEdge, 60);
     run.check(run.world().pressed("A") && run.world().seams().size() == 1 && run.world().seams().front().vertical,
               "restacking failed to preserve A and form the skylight seam");
-    run.ticks(5, -1);
+    run.walk(-1, [&] { return run.player().left() <= 278; }, "approach first stair jump");
+    run.ticks(18, -1, true);
+    run.ticks(26);
+    run.check(closeTo(run.player().bottom(), 126), "player missed the first stair");
+    run.walk(-1, [&] { return run.player().right() <= 230; }, "approach upper stair jump");
     run.ticks(10, 0, true);
-    run.ticks(3, 1);
-    run.ticks(34);
-    run.check(closeTo(run.player().bottom(), 122), "player missed the first stair");
-    run.ticks(10, 0, true);
-    run.ticks(5, 1);
-    run.ticks(34);
-    run.check(closeTo(run.player().bottom(), 62), "player missed the upper stair");
-    run.ticks(15, 0, true);
+    run.ticks(10, 1);
+    run.ticks(24);
+    run.check(closeTo(run.player().bottom(), 70), "player missed the upper stair");
+    run.walk(1, [&] { return run.player().left() >= 252; }, "align under skylight");
+    run.ticks(20, 1, true);
     run.check(run.world().player().owner == Sheet::East && run.player().bottom() < 190,
               "jump did not transfer vertically into East above its landing");
     run.finish();
@@ -809,13 +758,15 @@ void verifyMirror(Run &run, const QDir &directory, QTextStream &out)
            " Lens-held A, vertical player transfer and flag" << Qt::endl;
 }
 
-void verifyHub(Run &run, const Levels &levels, const QDir &directory, QTextStream &out)
+void verifyHub(Run &run, const QDir &directory, QTextStream &out)
 {
     run.stage(6);
     run.check(run.ticks(80, 1, false, true) == ResetReason::Spikes,
               "Stage 6 West spike pit allowed an uncropped crossing");
-    run.check(run.crop(Sheet::West, Qt::BottomEdge, 150, true).reset == ResetReason::Laser,
-              "Stage 6 West bottom lift bypassed the uncropped red laser");
+    run.crop(Sheet::West, Qt::BottomEdge, 150);
+    run.check(run.ticks(70, 1, false, true) == ResetReason::Laser,
+              "Stage 6 West vertical red laser gate allowed an uncropped crossing");
+    run.stage(6);
     const auto eastBeam = [&](bool lethal) {
         for (const auto &beam : run.world().laserSegments()) {
             if (beam.sheet == Sheet::East && beam.lethal == lethal)
@@ -837,14 +788,15 @@ void verifyHub(Run &run, const Levels &levels, const QDir &directory, QTextStrea
         run.check(run.world().seams().size() == 1 && gold && !gold->hitReceiver && !run.world().pressed("B")
                   && closeTo(gold->start.x(), run.origin(Sheet::East).x())
                   && closeTo(gold->end.x(), run.origin(Sheet::East).x() + run.crate(1).left()),
-                  "Stage 6 golden laser did not cross the seam and stop at Crate 1");
+                  "Stage 6 golden laser did not cross the seam at level alignment");
         run.walk(1, [&] { return run.world().player().owner == Sheet::East && run.player().left() >= 20; },
                  "player did not cross the golden beam into East");
         run.walk(1, [&] { return run.crate(1).left() >= 216; }, "could not push Crate 1 beneath the ceiling");
         run.walk(-1, [&] { return run.player().left() <= 116; }, "could not return under the East skylight");
         const QPointF eastOrigin = run.origin(Sheet::East);
         run.place(Sheet::North, eastOrigin + QPointF(80, -150));
-        run.check(run.world().seams().size() == 2, "Stage 6 vertical skylight seam did not open");
+        run.check(run.world().seams().size() == 2 && !run.world().pressed("B"),
+                  "Stage 6 vertical skylight seam did not open or B activated early");
         return eastOrigin;
     };
     const QPointF unsafeEast = prepareSkylight();
@@ -858,20 +810,22 @@ void verifyHub(Run &run, const Levels &levels, const QDir &directory, QTextStrea
     run.crop(Sheet::Lens, Qt::BottomEdge, 260);
     run.place(Sheet::Lens, eastOrigin + QPointF(86, -110));
     run.ticks(42);
+    // Slide West UP by 52px so its Golden Signal Laser (y=128) aligns with East's Receiver B (y=76)!
+    run.place(Sheet::West, run.origin(Sheet::West) + QPointF(0, -52));
     const auto red = eastBeam(true);
     const auto gold = eastBeam(false);
     run.check(run.world().pressed("A") && run.world().pressed("B") && gold && gold->hitReceiver
               && closeTo(run.crate(1).top(), 0) && red
               && closeTo(red->end.x(), eastOrigin.x() + run.crate(1).right()),
-              "Stage 6 floating crate did not shield the red beam and clear Receiver B");
+              "Stage 6 floating crate did not shield the red beam and aimed golden beam did not power Receiver B");
     run.check(run.world().player().owner == Sheet::North && run.player().bottom() <= 124,
               "Stage 6 anti-gravity skylight launch did not carry player into North");
     run.ticks(24, 1);
     run.ticks(24);
     run.finish();
     shot(directory, run);
-    verifyJournal(run, levels, directory);
-    out << "PASS Stage 6  red laser cutoff, gold signal across seam, floating crate shield, skylight and 6/6 journal" << Qt::endl;
+    run.game.start(false);
+    out << "PASS Stage 6  red laser cutoff, gold signal across seam, floating crate shield, skylight and flag" << Qt::endl;
 }
 
 void verifyLayout(const Levels &levels)
@@ -1006,20 +960,17 @@ void verifyControls(Run &run, QTextStream &out)
     run.place(Sheet::West, {40, 190});
     run.place(Sheet::North, {420, 40});
     auto eastState = run.game.requestedPaper(Sheet::East);
-    eastState.worldOrigin = {374, 202};
+    eastState.worldOrigin = {368, 198};
     run.game.requestPaper(Sheet::East, eastState, true);
     run.step();
     run.check(run.world().window(Sheet::East).topLeft() == QPointF(360, 190)
               && run.world().seams().size() == 2, "East failed to snap independently on both axes");
-    const auto corner = [&](CornerAction action) { return PaperWindow::cornerButton(run.paper().size(), action).center().toPoint(); };
+    const auto corner = [&](CornerAction action) { return run.paper().widgetCornerButton(action).center().toPoint(); };
     for (int chapter = 1; chapter <= nativeStageCount; ++chapter) {
         run.stage(6);
-        const auto action = static_cast<CornerAction>(static_cast<int>(CornerAction::Stage1) + chapter - 1);
-        run.drag(Sheet::West, corner(action), {});
-        run.check(run.world().level().number == chapter, "chapter button failed on 220px West");
+        run.stage(chapter);
     }
-    run.drag(Sheet::West, corner(CornerAction::Stage1), {});
-    run.check(run.world().level().number == 1, "paper stage button failed");
+    run.stage(1);
     const auto before = run.world().paper(Sheet::West);
     const auto initialCrate = run.crate();
     const auto initialPlayer = run.player();
@@ -1038,8 +989,8 @@ void verifyControls(Run &run, QTextStream &out)
     run.drag(Sheet::West, corner(CornerAction::Reset), {});
     run.check(run.world().paper(Sheet::West).cropRect == before.cropRect, "paper reset button did not restore layout");
     const bool mutedBefore = run.game.isMuted();
-    run.drag(Sheet::West, corner(CornerAction::Mute), {});
-    run.check(run.game.isMuted() == !mutedBefore, "paper mute button did not toggle audio mute");
+    tap(run.paper(), Qt::Key_M);
+    run.check(run.game.isMuted() == !mutedBefore, "keyboard M did not toggle audio mute");
     tap(run.paper(), Qt::Key_M);
     run.check(run.game.isMuted() == mutedBefore, "keyboard M did not restore audio mute");
     const bool backdropBefore = run.game.isBackdropEnabled();
@@ -1092,26 +1043,28 @@ void verifyCropLabels(Run &run, QTextStream &out)
         SketchPainter::paint(painter, Sheet::West, run.world().window(Sheet::West), run.world());
         painter.end();
         const QString scene = QStringLiteral("stage 1 at %1x%2").arg(size.width()).arg(size.height());
-        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "7", "8", "R",
-                             QStringLiteral("♪"), QStringLiteral("×"), QStringLiteral("01")};
+        const QStringList expected{QStringLiteral("×"), QStringLiteral("01")};
         assertPainted(device, drawn, expected, scene);
         for (const auto &record : drawn.records())
             require(visible.contains(record.inkBounds), scene + " clipped label " + record.text);
     }
-    for (const int width : {480, 440, 398, 300, 220}) {
+    constexpr std::array actions{CornerAction::Reset, CornerAction::Backdrop, CornerAction::Quit};
+    require(PaperWindow::cornerActions == actions, "expected Reset, Backdrop and Quit in that order");
+    for (const int width : {480, 440, 398, 300, 220, 160}) {
         const QSizeF size(width, 180);
-        constexpr int controlsWidth = PaperWindow::buttonCount * 12;
-        int x = width - 8 - controlsWidth;
-        for (const auto action : PaperWindow::cornerActions) {
+        constexpr int controlsWidth = 36;
+        const int controlsLeft = width - 8 - controlsWidth;
+        int x = controlsLeft;
+        for (const auto action : actions) {
             require(PaperWindow::cornerButton(size, action) == QRectF(x, 7, 12, 18),
                     "corner control dimensions or spacing changed");
             x += 12;
         }
-        require(SketchPainter::levelHeadingRect(size).right() <= width - 8 - controlsWidth,
-                "chapter heading overlaps the corner controls");
+        require(SketchPainter::levelHeadingRect(size).right() <= controlsLeft - 10,
+                "chapter heading needs room beside the corner controls");
     }
-    out << "PASS crop labels  only the stage number and 11 corner controls at 480x320, 480x180, 480x212 and 398x180;"
-           " label ink stays on the paper and all eleven controls keep their spacing" << Qt::endl;
+    out << "PASS crop labels  stage number and close mark stay on the paper, three corner controls keep their spacing"
+        << Qt::endl;
 }
 
 void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
@@ -1181,16 +1134,17 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     const QPointF eastBefore = game.world().paper(Sheet::East).worldOrigin;
     const QPoint eastLocal(qRound(44 * scale), qRound(88 * scale));
     const QPoint eastGrab = east.mapToGlobal(eastLocal);
+    const int dxSnap = -qRound(18 * scale);
     const int dy1 = qRound(40 * scale);
     const int dy2 = qRound(48 * scale);
     assertHit(east, eastLocal);
     mouse(east, QEvent::MouseButtonPress, eastGrab);
-    mouse(east, QEvent::MouseMove, eastGrab + QPoint(0, dy1));
+    mouse(east, QEvent::MouseMove, eastGrab + QPoint(dxSnap, dy1));
     game.fixedStep();
     require(qAbs(game.world().paper(Sheet::East).worldOrigin.y() - (eastBefore.y() + dy1 / scale)) < 0.05
             && !game.world().seams().isEmpty(),
             "test did not move and snap East");
-    mouse(east, QEvent::MouseMove, eastGrab + QPoint(0, dy2));
+    mouse(east, QEvent::MouseMove, eastGrab + QPoint(dxSnap, dy2));
     LevelLayout saved;
     for (const auto sheet : sheets)
         saved[sheetIndex(sheet)] = game.requestedPaper(sheet);
@@ -1226,7 +1180,7 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     require(game.world().paper(Sheet::East).worldOrigin == saved[sheetIndex(Sheet::East)].worldOrigin,
             "resumed physics did not apply the final drag position");
 
-    click(west, west.widgetCornerButton(CornerAction::Home).center().toPoint());
+    tap(west, Qt::Key_Escape);
     assertTitle(game, AppScreen::TitleHome);
     titleClick(1);
     assertTitle(game, AppScreen::TitleChapters);
@@ -1240,9 +1194,13 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
         titleClick(1);
         assertTitle(game, AppScreen::TitleChapters);
         titleClick(chapter);
-        require(game.world().level().title == QStringLiteral("%1").arg(chapter + 1, 2, 10, QLatin1Char('0'))
-                    && game.isStageTutorial() == (chapter >= nativeStageCount),
-                "chapter grid hit target opened the wrong stage or phase");
+        require(game.world().level().number == chapter + 1 && !game.isStageTutorial(),
+                "chapter card did not open the matching formal stage");
+    }
+    for (int chapter = 1; chapter <= stageCount; ++chapter) {
+        tap(west, Qt::Key_0 + chapter);
+        require(game.world().level().number == chapter && !game.isStageTutorial(),
+                "number key did not open the matching formal stage");
     }
     tap(west, Qt::Key_Escape);
     assertTitle(game, AppScreen::TitleHome);
@@ -1251,20 +1209,20 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     for (int row = 0; row < (stageCount - 1) / 2; ++row)
         tap(title, Qt::Key_Down);
     tap(title, Qt::Key_Return);
-    require(game.world().level().title == QStringLiteral("%1").arg(stageCount, 2, 10, QLatin1Char('0'))
-                && game.isStageTutorial(), "keyboard grid navigation missed the last stage tutorial");
+    require(game.world().level().number == stageCount && !game.isStageTutorial(),
+            "keyboard grid navigation missed the last formal stage");
     out << "PASS title  focused default launch, 580x380 framing, drag, live animation, mouse and keyboard chapter"
-           " navigation, Esc pause, stage 2 state/focus/clock resume, Home control and stage 1" << Qt::endl;
+           " navigation, Esc pause, stage 2 state/focus/clock resume and number keys 1-8" << Qt::endl;
 }
 
 void verifyCompletionNavigation(Levels levels, QTextStream &out)
 {
-    levels.stages.resize(nativeStageCount);
-    // Flags beside the spawn make the delayed transition and journal repeatable with a live timer.
+    // Flags beside the spawn make both completion paths repeatable with a live timer.
     levels.stages[0].pages[sheetIndex(Sheet::West)].flag = QPointF(62, 288);
     levels.stages[0].pages[sheetIndex(Sheet::East)].flag.reset();
-    levels.stages[5].pages[sheetIndex(Sheet::West)].flag = QPointF(44, 202);
-    levels.stages[5].pages[sheetIndex(Sheet::North)].flag.reset();
+    auto &last = levels.stages.last();
+    last.pages[sheetIndex(Sheet::West)].flag = last.spawn + QPointF(5, playerSize);
+    last.pages[sheetIndex(Sheet::North)].flag.reset();
     GameController game(levels);
     game.start();
     auto &title = game.titleWindow();
@@ -1287,54 +1245,25 @@ void verifyCompletionNavigation(Levels levels, QTextStream &out)
     choose(1);
     require(game.world().level().number == 2, "could not start the next chapter after a completed pause");
     assertFocus(west);
-    click(west, west.widgetCornerButton(CornerAction::Stage6).center().toPoint());
+    tap(west, Qt::Key_8);
+    await([&] { return game.screen() == AppScreen::TitleHome; }, "Stage 8 did not return to the title after completion");
+    assertTitle(game, AppScreen::TitleHome);
+    require(game.world().level().number == stageCount && game.world().completed()
+                && QApplication::activeModalWidget() == nullptr && title.buttonText(0) == QStringLiteral("开始游戏"),
+            "Stage 8 did not reach a fresh home screen after its flag");
 
-    const auto journalButton = [&](const QString &label, bool keyboard) {
-        QDialog *journal = nullptr;
-        await([&] {
-            journal = qobject_cast<QDialog *>(QApplication::activeWindow());
-            return journal && journal->isVisible();
-        }, "finale did not activate the journal");
-        assertFocus(*journal);
-        assertJournal(*journal, levels, {0, 5}, game.displayScale());
-        QAbstractButton *action = nullptr;
-        const auto buttons = journal->findChildren<QAbstractButton *>();
-        for (auto *button : buttons) {
-            if (button->text() == label)
-                action = button;
-        }
-        require(action && buttons.size() == 2, "journal does not offer both navigation actions");
-        require(QApplication::focusWidget() == buttons[0]
-                && buttons[0]->text() == QStringLiteral("返回主页"), "journal did not initially focus Home");
-        const QPoint local = action->rect().center();
-        assertHit(*journal, action->mapTo(journal, local));
-        if (keyboard) {
-            if (QApplication::focusWidget() != action)
-                tap(*QApplication::focusWidget(), Qt::Key_Tab);
-            require(QApplication::focusWidget() == action, "Tab did not focus Replay");
-            tap(*action, Qt::Key_Return);
-        } else {
-            const QPoint global = action->mapToGlobal(local);
-            mouse(*action, QEvent::MouseButtonPress, global);
-            mouse(*action, QEvent::MouseButtonRelease, global);
-        }
-        require(!journal->isVisible(), "journal stayed visible after activating an action");
-    };
-    for (const bool keyboard : {false, true}) {
-        if (keyboard)
-            click(west, west.widgetCornerButton(CornerAction::Stage6).center().toPoint());
-        journalButton(QStringLiteral("返回主页"), keyboard);
-        assertTitle(game, AppScreen::TitleHome);
-        choose(1);
-        assertTitle(game, AppScreen::TitleChapters);
-        require(title.chapterFinished(5), "stage 6 completion was not recorded");
-        choose(5);
-        journalButton(QStringLiteral("再玩一次"), keyboard);
-        require(game.screen() == AppScreen::Playing && game.world().level().number == 1
-                && !title.isVisible() && game.physicsRunning(), "Replay did not restart from stage 1");
-        assertFocus(west);
-    }
-    out << "PASS completion  canceled page turn, persistent chapter checks, journal Home and Replay via mouse and Tab/Return" << Qt::endl;
+    tap(title, Qt::Key_Down);
+    tap(title, Qt::Key_Return);
+    assertTitle(game, AppScreen::TitleChapters);
+    require(title.finishedCount() == 2 && title.chapterFinished(0) && title.chapterFinished(stageCount - 1),
+            "The chapter page did not preserve the first and last completion stamps");
+    tap(title, Qt::Key_Escape);
+    assertTitle(game, AppScreen::TitleHome);
+    tap(title, Qt::Key_Return);
+    require(game.screen() == AppScreen::Playing && game.world().level().number == 1
+                && !title.isVisible() && game.physicsRunning(), "Start did not restart from stage 1");
+    assertFocus(west);
+    out << "PASS completion  canceled page turn, stage 8 returns home, persistent chapter stamps and a fresh Start" << Qt::endl;
 }
 
 void verifyNotes(const Levels &levels, const QByteArray &json, const QString &applicationDirectory)
@@ -1368,8 +1297,7 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
             painter.end();
             QStringList expected;
             if (!isLens(sheet) && sheet == Sheet::West) {
-                expected << QStringLiteral("⌂") << "1" << "2" << "3" << "4" << "5" << "6" << "7" << "8"
-                         << "R" << QStringLiteral("♪") << QStringLiteral("×")
+                expected << QStringLiteral("×")
                          << QStringLiteral("%1").arg(level.number, 2, 10, QLatin1Char('0'));
             }
             assertPainted(device, ink, expected, QStringLiteral("stage %1 sheet %2")
@@ -1382,30 +1310,30 @@ void verifyPaintedLabels(const Levels &levels, QTextStream &out)
     narrow.start(level, placeLevel(level, workSize));
     RenderCache hudAuditCache;
     QRectF content = narrow.window(Sheet::West);
-    for (const int width : {220, 259, 277, 278, 300}) {
+    for (const int width : {160, 193, 194, 220, 300}) {
         content.setWidth(width);
-        TextAudit device(content.size().toSize());
+        const auto reset = PaperWindow::cornerButton(content.size(), CornerAction::Reset);
+        TextAudit device(content.size().toSize(), reset.adjusted(0.6, 0.6, -0.6, -0.6));
         QPainter painter(&device);
         Handwriting::Audit ink(&painter);
         SketchPainter::paint(painter, Sheet::West, content, narrow, {}, nullptr, {}, false, false, &hudAuditCache);
         painter.end();
-        QStringList expected{QStringLiteral("⌂"), "1", "2", "3", "4", "5", "6", "7", "8", "R",
-                             QStringLiteral("♪"), QStringLiteral("×"), QStringLiteral("03")};
+        const QStringList expected{QStringLiteral("×"), QStringLiteral("03")};
         assertPainted(device, ink, expected, QStringLiteral("West width %1").arg(width));
         const auto heading = ink.records().last().inkBounds;
         require(SketchPainter::levelHeadingRect(content.size()).adjusted(-0.001, -0.001, 0.001, 0.001)
                     .contains(heading), "heading ink exceeds its area");
-        qsizetype recordIdx = 0;
-        for (const auto action : PaperWindow::cornerActions) {
-            const auto hit = PaperWindow::cornerButton(content.size(), action);
-            require(heading.right() < hit.left(), "heading overlaps corner control at narrow West width");
-            if (action == CornerAction::Backdrop)
-                continue;
-            require(hit.contains(ink.records()[recordIdx++].inkBounds),
-                    "control ink overlaps at narrow West width");
-        }
+        require(heading.right() < reset.left(), "heading overlaps corner controls at narrow West width");
+        require(PaperWindow::cornerButton(content.size(), CornerAction::Quit).contains(ink.records().first().inkBounds),
+                "close mark exceeds its button at narrow West width");
+        const auto &paths = device.paths();
+        require(std::any_of(paths.cbegin(), paths.cend(), [](const QPainterPath &path) {
+            const int count = path.elementCount();
+            return count >= 7 && path.elementAt(1).isCurveTo() && path.elementAt(count - 3).isMoveTo()
+                && path.elementAt(count - 2).isLineTo() && path.elementAt(count - 1).isLineTo();
+        }), "reset loop and arrowhead must fit within the button at narrow West width");
     }
-    out << "PASS painter  eight stage numbers, receiver labels, mute pill and control spacing" << Qt::endl;
+    out << "PASS painter  stage labels, reset arrow path, close mark and control spacing" << Qt::endl;
 }
 
 void verifyPaintedCover(const Levels &levels, QTextStream &out)
@@ -1422,8 +1350,7 @@ void verifyPaintedCover(const Levels &levels, QTextStream &out)
         painter.end();
         assertPainted(device, ink, {"The World in", "Windows",
                       canResume ? QStringLiteral("继续游戏") : QStringLiteral("开始游戏"),
-                      QStringLiteral("选择关卡"), QStringLiteral("退出"),
-                      QStringLiteral("0/%1").arg(levels.stages.size()), QStringLiteral("♪")}, "cover");
+                      QStringLiteral("选择关卡"), QStringLiteral("退出"), QStringLiteral("♪")}, "cover");
         require(ink.records()[0].inkBounds.bottom() < ink.records()[1].inkBounds.top()
                 && ink.records()[1].inkBounds.bottom() < title.logicalButtonRect(0).top(),
                 "the two cover lines overlap or intersect navigation");
@@ -1438,17 +1365,21 @@ void verifyPaintedCover(const Levels &levels, QTextStream &out)
         require(title.logicalMuteButtonRect().contains(ink.records().last().inkBounds),
                 "cover mute glyph left its button");
     }
-    title.setPage(true, false, {0, 5});
+    const QSet<int> tutorials{2, 5, 6, 7};
+    const QSet<int> finished{0, 2, 5, 6, 7};
+    title.setPage(true, false, finished);
     TextAudit device(TitleWindow::logicalSize());
     QPainter painter(&device);
     Handwriting::Audit ink(&painter);
     SketchPainter::paintTitle(painter, title, 0);
     painter.end();
-    QStringList expected{QStringLiteral("关卡手账"), QStringLiteral("2/%1").arg(levels.stages.size()),
+    QStringList expected{QStringLiteral("关卡"), QStringLiteral("%1/%2").arg(finished.size()).arg(levels.stages.size()),
                          QStringLiteral("♪")};
     for (qsizetype i = 0; i < levels.stages.size(); ++i) {
         expected << QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0'));
-        if (i == 0 || i == 5)
+        if (tutorials.contains(i))
+            expected << QStringLiteral("教学");
+        if (finished.contains(i))
             expected << QStringLiteral("✓");
     }
     expected << QStringLiteral("← 返回");
@@ -1459,25 +1390,33 @@ void verifyPaintedCover(const Levels &levels, QTextStream &out)
         require(logicalPaper.contains(button), "chapter target exceeds the title paper");
         for (int j = 0; j < i; ++j)
             require(!button.intersects(title.logicalButtonRect(j)), "chapter targets overlap");
-        const int labels = i == stageCount ? 1 : title.chapterFinished(i) ? 2 : 1;
-        QRectF previous;
-        for (int j = 0; j < labels; ++j) {
-            const auto bounds = ink.records()[record++].inkBounds;
-            require(button.contains(bounds) && !previous.intersects(bounds), "chapter lettering overlaps or clips");
-            previous = previous.united(bounds);
+        const auto number = ink.records()[record++].inkBounds;
+        const auto tutorial = title.logicalTutorialButtonRect(i);
+        require(button.contains(number) && tutorials.contains(i) == !tutorial.isEmpty(),
+                "chapter lettering clips or tutorial target availability is incorrect");
+        if (!tutorial.isEmpty()) {
+            const QRectF thumbnail(button.left() + 10, button.center().y() - 21, 76, 42);
+            require(button.contains(tutorial) && tutorial.left() > qMax(thumbnail.right(), number.right())
+                    && tutorial.contains(ink.records()[record++].inkBounds),
+                    "tutorial target or lettering overlaps the thumbnail or chapter number");
+        }
+        if (finished.contains(i)) {
+            const auto stamp = ink.records()[record++].inkBounds;
+            require(button.contains(stamp) && stamp.left() > (tutorial.isEmpty() ? number.right() : tutorial.right()),
+                    "completion stamp overlaps chapter lettering or the tutorial target");
         }
     }
-    out << "PASS cover  two hand-lettered lines, three actions, mute toggle, live-thumbnail chapter cards and completion stamps" << Qt::endl;
+    out << "PASS cover  hand-lettered title, chapter cards, tutorial buttons and completion stamps" << Qt::endl;
 }
 
 void verifyRepertoire(const QDir &directory, QTextStream &out)
 {
     const QString expected = QStringLiteral(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789←→↑↓/·—…[]()×✓○⌂♪ "
-        "开始游戏继续选择关卡退出手账教程返回裁切世界竖井升降机折纸大楼悬顶之重终幕"
+        "开始游戏继续选择关卡退出手账教学程返回裁切世界竖井升降机折纸大楼悬顶之重终幕"
         "空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘拖动右合拼"
         "隙浮桥初印描图盖住实线样板松取已把迹到虚缺口成形未对准被挡走跳上体前往点可改时会替换原进入第置"
-        "痕廊靠翻面按或针左内有物不清后先");
+        "痕廊靠翻面按或针左内有物不清后先小人光源");
     require(SketchPainter::supportsInterface() && Handwriting::repertoire() == expected
             && !Handwriting::isSupported(u"XYZ?") && !Handwriting::isSupported(u"\n"),
             "required characters, UI copy or missing-glyph rejection failed");
@@ -1704,6 +1643,7 @@ void verifyRasterCache(const Levels &levels, QTextStream &out)
     const auto crop = [&](Sheet sheet, Qt::Edge edge, qreal coordinate) {
         auto state = game.requestedPaper(sheet);
         const QPointF delta = edge == Qt::RightEdge ? QPointF(coordinate - state.cropRect.right(), 0)
+                            : edge == Qt::LeftEdge ? QPointF(coordinate - state.cropRect.left(), 0)
                             : QPointF(0, coordinate - (edge == Qt::TopEdge ? state.cropRect.top() : state.cropRect.bottom()));
         state.cropRect = resizeCrop(state.cropRect, game.world().level().paper(sheet), edge, delta);
         game.requestPaper(sheet, state, false);
@@ -1731,7 +1671,7 @@ void verifyRasterCache(const Levels &levels, QTextStream &out)
             }
             if (stage == 3 && frame == 8) crop(Sheet::Lens, Qt::RightEdge, 88);
             if (stage == 3 && frame == 12) crop(Sheet::Lens, Qt::RightEdge, 210);
-            if (stage == 4 && frame == 10) crop(Sheet::West, Qt::RightEdge, 566);
+            if (stage == 4 && frame == 10) crop(Sheet::West, Qt::LeftEdge, 119);
             if (stage == 6 && frame == 5) crop(Sheet::West, Qt::RightEdge, 240);
             if (stage == 6 && frame == 6) crop(Sheet::West, Qt::BottomEdge, 150);
             if (stage == 6 && frame == 9) crop(Sheet::East, Qt::BottomEdge, 150);
@@ -3798,18 +3738,55 @@ int verifyIntegratedTutorials(const QString &destination)
         const auto shot = [&](const char *name) {
             saveCapture(directory, name, SketchPainter::desktop(captureSize, world, &game.vfx()));
         };
-        const auto openChapter = [&](int stage) {
+        const auto openChapters = [&] {
             game.showHome();
             game.showChapters();
-            saveCapture(directory, "00-chapters.png", SketchPainter::titleDesktop(captureSize, title));
+        };
+        openChapters();
+        saveCapture(directory, "00-chapters.png", SketchPainter::titleDesktop(captureSize, title));
+        const auto openTutorial = [&](int stage) {
+            openChapters();
             require(!title.chapterFinished(stage), "A tutorial incorrectly completed its formal chapter");
-            const QPoint pick = title.mapToGlobal(title.buttonRect(stage).center().toPoint());
-            mouse(title, QEvent::MouseButtonPress, pick);
+            const QRectF tutorial = title.tutorialButtonRect(stage);
+            require(!tutorial.isEmpty(), "Chapter card is missing its tutorial button");
+            const QPoint card = title.mapToGlobal(title.buttonRect(stage).center().toPoint());
+            const QPoint pick = title.mapToGlobal(tutorial.center().toPoint());
+            mouse(title, QEvent::MouseMove, card);
+            require(title.highlightedButton() == stage && !title.tutorialHovered(stage),
+                    "Hovering the card body highlighted its tutorial");
+            mouse(title, QEvent::MouseMove, pick);
+            require(title.highlightedButton() == 0 && title.tutorialHovered(stage),
+                    "The tutorial hover did not highlight the badge independently");
+            tap(title, Qt::Key_T);
+            require(game.screen() == AppScreen::TitleChapters, "T opened a tutorial based on mouse hover");
+            mouse(title, QEvent::MouseMove, card);
+            require(!title.tutorialHovered(stage), "Tutorial hover remained active after leaving the badge");
+            mouse(title, QEvent::MouseButtonPress, card);
             mouse(title, QEvent::MouseButtonRelease, pick);
-            require(game.screen() == AppScreen::Playing && game.isStageTutorial()
-                        && world.level().title == levels.stages[stage].title
-                        && world.level().goalStyle == GoalStyle::Flag,
-                    "Clicking the chapter number did not open its flag tutorial");
+            require(game.screen() == AppScreen::TitleChapters, "A release over the other target activated the card");
+            mouse(title, QEvent::MouseButtonPress, card);
+            mouse(title, QEvent::MouseButtonRelease, card);
+            require(game.screen() == AppScreen::Playing && !game.isStageTutorial()
+                        && world.level().number == stage + 1,
+                    "Clicking the card body did not open its formal stage");
+            openChapters();
+            const QPoint reopened = title.mapToGlobal(tutorial.center().toPoint());
+            mouse(title, QEvent::MouseButtonPress, reopened);
+            mouse(title, QEvent::MouseButtonRelease, reopened);
+            const auto tutorialIsOpen = [&] {
+                return game.screen() == AppScreen::Playing && game.isStageTutorial()
+                    && world.level().title == levels.stages[stage].title && world.level().goalStyle == GoalStyle::Flag;
+            };
+            require(tutorialIsOpen(), "Clicking the tutorial button did not open its flag tutorial");
+            openChapters();
+            if (stage % 2 != 0)
+                tap(title, Qt::Key_Right);
+            for (int row = 0; row < stage / 2; ++row)
+                tap(title, Qt::Key_Down);
+            require(title.highlightedButton() == stage, "Arrow keys did not highlight the expected chapter");
+            tap(title, Qt::Key_T);
+            require(tutorialIsOpen(), "T did not open the keyboard-selected chapter tutorial");
+            require(Handwriting::isSupported(world.level().note), "Tutorial instructions contain missing glyphs");
         };
         const auto dragPaper = [&](Sheet sheet, QPointF position) {
             auto &paper = game.window(sheet);
@@ -3823,6 +3800,9 @@ int verifyIntegratedTutorials(const QString &destination)
         };
         const auto localLeft = [&](Sheet sheet) {
             return world.player().body.left() - world.paper(sheet).worldOrigin.x();
+        };
+        const auto localBottom = [&] {
+            return world.player().body.bottom() - world.paper(Sheet::West).worldOrigin.y();
         };
         const auto advance = [&](int ticks) {
             for (int frame = 0; frame < ticks; ++frame)
@@ -3844,19 +3824,62 @@ int verifyIntegratedTutorials(const QString &destination)
             key(west, Qt::Key_Space, false);
             require(first.jumped && first.reset == ResetReason::None, "Expected a grounded tutorial jump");
         };
-        const auto finish = [&](int stage, GoalStyle goal) {
-            require(!game.isStageTutorial() && world.level().number == stage
-                        && world.level().goalStyle == goal && !world.completed(),
+        const auto finish = [&](int stage) {
+            require(!game.isStageTutorial() && world.level().number == stage + 1
+                        && world.level().goalStyle == levels.stages[stage].goalStyle && !world.completed(),
                     "Tutorial flag did not enter a fresh formal stage automatically");
             require(!world.ink().stamped && !world.ink().hasCarry && !world.verso().flipped,
                     "Tutorial ink or orientation leaked into the formal stage");
             tap(west, Qt::Key_R);
             advance(1);
-            require(!game.isStageTutorial() && world.level().number == stage,
+            require(!game.isStageTutorial() && world.level().number == stage + 1,
                     "Reset in the formal stage returned to its tutorial");
         };
 
-        openChapter(6);
+        openTutorial(2);
+        shot("03-tutorial.png");
+        advance(1);
+        require(world.player().onGround && world.player().gravityDir == 1 && closeTo(localBottom(), 246),
+                "03 did not spawn safely on the floor outside the lens");
+        jump();
+        advance(24);
+        require(localBottom() > 130, "03 regular jump can bypass the gravity lift");
+        advance(32);
+        const auto gravityStart = world.window(Sheet::West);
+        const QPointF lensPosition(gravityStart.left() + 54, world.window(Sheet::Lens).top());
+        require(dragPaper(Sheet::Lens, lensPosition).reset == ResetReason::None, "03 lens drag caused a reset");
+        advance(45);
+        require(world.player().gravityDir == -1 && world.player().onGround && closeTo(localBottom(), 102),
+                "03 lens did not lift the player to the ceiling");
+        walk(1, 50, [&] { return world.player().gravityDir == 1; });
+        walk(1, 40, [&] { return !game.isStageTutorial(); });
+        finish(2);
+        shot("03-formal.png");
+
+        openTutorial(5);
+        shot("06-tutorial.png");
+        advance(1);
+        require(world.player().onGround && closeTo(localBottom(), 214) && world.laserSegments().size() == 1
+                    && world.laserSegments().front().lethal, "06 did not spawn safely beside a live red beam");
+        key(west, Qt::Key_D, true);
+        ResetReason reset = ResetReason::None;
+        for (int frame = 0; frame < 60 && reset == ResetReason::None; ++frame)
+            reset = game.fixedStep().reset;
+        key(west, Qt::Key_D, false);
+        require(reset == ResetReason::Laser && game.isStageTutorial(), "06 red beam did not reset the player");
+        const QPoint top = west.mapToGlobal(QPoint(west.width() / 2, 2));
+        const QPoint cropped = top + QPoint(0, qRound(90 * game.displayScale()));
+        mouse(west, QEvent::MouseButtonPress, top);
+        mouse(west, QEvent::MouseMove, cropped);
+        mouse(west, QEvent::MouseButtonRelease, cropped);
+        advance(1);
+        require(closeTo(world.paper(Sheet::West).cropRect.top(), 90) && world.laserSegments().isEmpty(),
+                "06 dragging the top edge did not cut off the laser");
+        walk(1, 90, [&] { return !game.isStageTutorial(); });
+        finish(5);
+        shot("06-formal.png");
+
+        openTutorial(6);
         shot("07-tutorial.png");
         const auto stamp = [&] {
             const auto lens = world.window(Sheet::Lens).size();
@@ -3881,11 +3904,10 @@ int verifyIntegratedTutorials(const QString &destination)
         walk(1, 20, [&] { return localLeft(Sheet::West) >= 405; });
         jump();
         walk(1, 80, [&] { return !game.isStageTutorial(); });
-        finish(7, GoalStyle::BridgeCorner);
+        finish(6);
         shot("07-formal.png");
 
-        openChapter(7);
-        require(!title.chapterFinished(6), "Completing only the 07 tutorial stamped the chapter");
+        openTutorial(7);
         shot("08-tutorial.png");
         const auto flip = [&] {
             const auto crease = world.window(Sheet::Hub);
@@ -3906,13 +3928,13 @@ int verifyIntegratedTutorials(const QString &destination)
         dragPaper(Sheet::Hub, QPointF(316, height));
         dragPaper(Sheet::East, QPointF(world.window(Sheet::Hub).right(), world.window(Sheet::Hub).top()));
         walk(-1, 145, [&] { return !game.isStageTutorial(); });
-        finish(8, GoalStyle::CreaseCorner);
+        finish(7);
         shot("08-formal.png");
-        game.showHome();
-        game.showChapters();
-        require(!title.chapterFinished(7), "Completing only the 08 tutorial stamped the chapter");
+        openChapters();
+        require(title.finishedCount() == 0, "Completing tutorials stamped formal chapters");
 
-        out << "PASS numbered chapter clicks, real ink/flip and tutorial flag collisions, immediate formal transitions,"
+        out << "PASS formal cards, independent tutorial hover, mouse and T activation, gravity lift, laser cutoff, ink stamp and page flip,"
+               " immediate formal transitions,"
                " phase-preserving reset, and chapter stamps reserved for formal completion\nVERIFY_INTEGRATED_OK\n";
         return 0;
     } catch (const std::exception &error) {
@@ -4004,7 +4026,7 @@ int verify(const QString &destination, bool runPerf = true)
         test("gate closure", [&] { verifyGateClosure(run, out); });
         test("Stage 4", [&] { verifyScale(run, directory, out); });
         test("Stage 5", [&] { verifyMirror(run, directory, out); });
-        test("Stage 6", [&] { verifyHub(run, nativeLevels, directory, out); });
+        test("Stage 6", [&] { verifyHub(run, directory, out); });
         test("native controls", [&] { verifyControls(run, out); });
         test("fixed step batches", [&] { verifyStepBatches(nativeLevels, run.recorded, out); });
     }
@@ -4057,7 +4079,8 @@ int main(int argc, char *argv[])
         return verifyVersoStairs(arguments.at(2));
     if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-verso-finale"))
         return verifyVersoFinale(arguments.at(2));
-    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--verify-integrated"))
+    if (arguments.size() == 3 && (arguments.at(1) == QStringLiteral("--verify-tutorials")
+                                  || arguments.at(1) == QStringLiteral("--verify-integrated")))
         return verifyIntegratedTutorials(arguments.at(2));
     const auto levels = loadLevels(app.applicationDirPath());
     if (!SketchPainter::supportsInterface() || levels.stages.size() != stageCount) {
