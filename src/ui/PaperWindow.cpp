@@ -273,9 +273,10 @@ void PaperWindow::mouseReleaseEvent(QMouseEvent *event)
         const bool wasMove = !m_resizeEdges;
         dragTo(event->globalPosition());
         m_dragPaper.reset();
-        m_controller.onPaperReleased(m_sheet);
-        if (wasMove)
+        if (wasMove) {
+            m_controller.onPaperReleased(m_sheet);
             m_controller.playPaperDrop(m_sheet);
+        }
     }
     updateCursor(event->position());
 }

@@ -1243,6 +1243,28 @@ StepEvents WorldSimulation::step(const LevelLayout &layout, MoveInput input)
         m_ink.captureFeedback = qMax(0.0, m_ink.captureFeedback - stepSeconds * 2.2);
         m_ink.stampFeedback = qMax(0.0, m_ink.stampFeedback - stepSeconds * 1.8);
         m_ink.rejectFeedback = qMax(0.0, m_ink.rejectFeedback - stepSeconds * 2.5);
+        if (m_level.inkPuzzle->freeStamp && m_ink.hasCarry) {
+            const QRectF traceInner = QRectF(QPointF(), window(m_level.inkPuzzle->traceSheet).size()).adjusted(4.0, 4.0, -4.0, -4.0);
+            if (!traceInner.isEmpty() && !traceInner.contains(m_ink.carryLocalRect)) {
+                QList<QRectF> trimmed;
+                QRectF bounds;
+                for (const QRectF &piece : m_ink.carryPieces) {
+                    const QRectF clipped = piece.intersected(traceInner);
+                    if (clipped.width() >= 8.0 && clipped.height() >= 8.0) {
+                        trimmed.append(clipped);
+                        bounds = bounds.united(clipped);
+                    }
+                }
+                if (trimmed.isEmpty()) {
+                    m_ink.hasCarry = false;
+                    m_ink.carryLocalRect = {};
+                    m_ink.carryPieces.clear();
+                } else {
+                    m_ink.carryPieces = trimmed;
+                    m_ink.carryLocalRect = bounds;
+                }
+            }
+        }
         if (input.lensReleased)
             settleInkRelease(events);
     }

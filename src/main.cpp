@@ -2198,16 +2198,38 @@ int verifyBorrowStep(const QString &output)
             mouse(win, QEvent::MouseButtonRelease, end);
             return game.fixedStep();
         };
-        const auto cropRight = [&](Sheet sheet, qreal targetWidth) {
+        const auto cropEdge = [&](Sheet sheet, Qt::Edge edge, qreal deltaLogical) {
             auto &win = game.window(sheet);
-            const qreal current = world.paper(sheet).cropRect.width();
-            const QPoint local(win.width() - 3, win.height() / 2);
+            QPoint local(win.width() / 2, win.height() / 2);
+            QPoint deltaPx(0, 0);
+            if (edge == Qt::RightEdge) {
+                local = QPoint(win.width() - 3, win.height() / 2);
+                deltaPx = QPoint(qRound(deltaLogical * game.displayScale()), 0);
+            } else if (edge == Qt::TopEdge) {
+                local = QPoint(win.width() / 2, 3);
+                deltaPx = QPoint(0, qRound(deltaLogical * game.displayScale()));
+            } else if (edge == Qt::BottomEdge) {
+                local = QPoint(win.width() / 2, win.height() - 3);
+                deltaPx = QPoint(0, qRound(deltaLogical * game.displayScale()));
+            }
             const QPoint start = win.mapToGlobal(local);
-            const QPoint end = start + QPoint(qRound((targetWidth - current) * game.displayScale()), 0);
+            const QPoint end = start + deltaPx;
             mouse(win, QEvent::MouseButtonPress, start);
             mouse(win, QEvent::MouseMove, end);
             mouse(win, QEvent::MouseButtonRelease, end);
             return game.fixedStep();
+        };
+        const auto cropRight = [&](Sheet sheet, qreal targetWidth) {
+            const qreal current = world.paper(sheet).cropRect.width();
+            return cropEdge(sheet, Qt::RightEdge, targetWidth - current);
+        };
+        const auto cropBottom = [&](Sheet sheet, qreal targetHeight) {
+            const qreal current = world.paper(sheet).cropRect.height();
+            return cropEdge(sheet, Qt::BottomEdge, targetHeight - current);
+        };
+        const auto cropTop = [&](Sheet sheet, qreal targetTop) {
+            const qreal current = world.paper(sheet).cropRect.top();
+            return cropEdge(sheet, Qt::TopEdge, targetTop - current);
         };
         const auto localLeft = [&] {
             return world.player().body.left() - world.paper(world.player().owner).worldOrigin.x();
@@ -2234,7 +2256,10 @@ int verifyBorrowStep(const QString &output)
             key(west, code, true);
             for (int i = 0; i < maxTicks && !done() && !world.completed(); ++i) {
                 const auto ev = game.fixedStep();
-                require(ev.reset == ResetReason::None, msg + QStringLiteral(" (unexpected reset)"));
+                require(ev.reset == ResetReason::None,
+                        msg + QStringLiteral(" (unexpected reset=%1 owner=%2 x=%3 top=%4 feet=%5 crateOwner=%6 crateX=%7)")
+                            .arg(int(ev.reset)).arg(sheetIndex(world.player().owner)).arg(localLeft())
+                            .arg(localTop()).arg(localFeet()).arg(sheetIndex(world.crate(0).owner)).arg(crateLocalLeft()));
             }
             key(west, code, false);
             require(done() || world.completed(),
@@ -2243,134 +2268,148 @@ int verifyBorrowStep(const QString &output)
                         .arg(sheetIndex(world.crate(0).owner)).arg(crateLocalLeft()));
         };
 
-        // 1. Verify initial 4-window layout inside 853x440 with zero overlap
+        // 1. Verify initial 5-window layout (West, East, Hub, Trace, Lens) inside 853x440 with zero overlap!
         const QRectF work(QPointF(), workSize);
-        const std::array activeSheets{Sheet::West, Sheet::East, Sheet::Lens, Sheet::Trace};
+        const std::array activeSheets{Sheet::West, Sheet::East, Sheet::Hub, Sheet::Trace, Sheet::Lens};
         for (Sheet s : activeSheets)
-            require(work.contains(world.window(s)), "Initial window clipped outside 853x440 work area");
+            require(work.contains(world.window(s)), "Initial 5-window layout clipped outside 853x440 work area");
         for (size_t i = 0; i < activeSheets.size(); ++i) {
             for (size_t j = i + 1; j < activeSheets.size(); ++j)
                 require(!world.window(activeSheets[i]).intersects(world.window(activeSheets[j])),
-                        "Initial windows overlap");
+                        "Initial 5 windows overlap");
         }
-        require(world.crateCount() == 1 && !world.pressed(QStringLiteral("A")) && !world.laserSegments().isEmpty(),
-                "Initial state should have 1 crate, unpressed Button A, and active Red Laser L1");
+        require(world.crateCount() == 1 && !world.pressed(QStringLiteral("A")) && world.laserSegments().size() == 4,
+                "Initial state should have 1 crate, unpressed Button A, and 4 active red lasers across West/East/Hub");
         shot("01-start.png");
 
-        // 2. Act 1: Trace horizontal bar from West (y=142..160), stamp INSIDE movable East (flush at y=206!),
-        //    slide West right, dock East to West's Left Doorway L1, ferry Crate + Player inside East across
-        //    to West's Right Doorway R2, and push Crate onto Button A to open Gate A!
+        // 2. Act 1: Crop West's right edge (disables L_A) + Crop East's top edge (disables L_B2);
+        //    Stretch Trace (104x76 -> 128x52), trace a horizontal bridge from West's natural ceiling (y=0..16),
+        //    stamp flush across East's 112px spike pit, dock West->East, and push Crate across the bridge
+        //    as a mobile laser shield against Horizontal Laser L_B (y=166) onto Button A!
+        require(cropRight(Sheet::West, 288.0).reset == ResetReason::None
+                    && closeTo(world.paper(Sheet::West).cropRect.width(), 288.0),
+                "Failed to crop West right edge to cut vertical doorway laser L_A");
+        require(cropTop(Sheet::East, 26.0).reset == ResetReason::None
+                    && closeTo(world.paper(Sheet::East).cropRect.top(), 26.0),
+                "Failed to crop East top edge to cut vertical entrance laser L_B2");
+        require(world.laserSegments().size() == 2,
+                QStringLiteral("Expected 2 remaining lasers (East L_B + Hub L_C) after cropping, got %1")
+                    .arg(world.laserSegments().size()));
+
+        // Stretch Trace wide & slim (128x52) to trace West's natural ceiling cleanly without snagging walls
+        require(cropRight(Sheet::Trace, 128.0).reset == ResetReason::None
+                    && cropBottom(Sheet::Trace, 52.0).reset == ResetReason::None
+                    && closeTo(world.window(Sheet::Trace).width(), 128.0)
+                    && closeTo(world.window(Sheet::Trace).height(), 52.0),
+                "Failed to resize Trace frame to 128x52");
         const QPointF w0 = world.paper(Sheet::West).worldOrigin;
-        require(dragPaper(Sheet::Trace, QPointF(w0.x() + 266.0, w0.y() + 104.0)).inkAction == InkAction::Captured,
-                "Failed to trace horizontal bar from West mid-divider");
+        require(dragPaper(Sheet::Trace, QPointF(w0.x() + 72.0, w0.y() - 12.0)).inkAction == InkAction::Captured,
+                "Failed to trace horizontal bridge from West's natural ceiling");
         require(world.ink().carryPieces.size() == 1 && world.ink().carryLocalRect.width() >= 116.0,
-                "Captured horizontal bar should be >= 116px wide");
+                "Traced ceiling bridge should be >= 116px wide");
 
         const QPointF e0 = world.paper(Sheet::East).worldOrigin;
-        const QPointF carryOffset = world.ink().carryLocalRect.topLeft();
-        // Stamp inside East spanning x=28..152, top near y=206 (auto flush-snaps to East thresholds y=206!)
-        const QPointF stampInEast(e0.x() + 28.0 - carryOffset.x(), e0.y() + 204.0 - carryOffset.y());
-        require(dragPaper(Sheet::Trace, stampInEast).inkAction == InkAction::Stamped
+        const QPointF carryOff = world.ink().carryLocalRect.topLeft();
+        require(dragPaper(Sheet::Trace, QPointF(e0.x() + 64.0 - carryOff.x(), e0.y() + 182.0 - carryOff.y())).inkAction
+                    == InkAction::Stamped
                     && world.ink().stampedSheet == Sheet::East
-                    && closeTo(world.ink().stampedLocalRect.top(), 206.0),
-                "Failed to free-stamp horizontal bridge flush inside movable East");
-        dragPaper(Sheet::Trace, QPointF(710, 8));
-        shot("02-east-ferry.png");
+                    && closeTo(world.ink().stampedLocalRect.top(), 184.0),
+                "Failed to free-stamp ceiling bridge flush across East's 112px spike pit");
+        dragPaper(Sheet::Trace, QPointF(24, 24));
+        shot("02-east-bridge.png");
 
-        // Slide West right so East can dock on West's Left Doorway L1 (West floor y=320 <-> East floor y=206)
-        dragPaper(Sheet::West, QPointF(216, 40));
-        const QPointF wRight = world.paper(Sheet::West).worldOrigin;
-        dragPaper(Sheet::East, QPointF(wRight.x() - 180.0, wRight.y() + 320.0 - 206.0));
-        require(!world.seams().isEmpty() && closeTo(world.window(Sheet::East).right(), world.window(Sheet::West).left()),
-                "East did not dock flush to West Left Doorway L1");
-
-        // Push Crate + Player LEFT into East onto the hand-stamped ferry bridge!
-        walkUntil(-1, [&] {
-            return world.crate(0).owner == Sheet::East && world.player().owner == Sheet::East && localLeft() <= 136.0;
-        }, "Failed to push Crate onto stamped bridge inside East", 360);
-
-        // Slide West back left, then drag East (carrying Player + Crate + Stamped Bridge!) to West Right Doorway R2!
-        dragPaper(Sheet::East, QPointF(620, 154));
-        dragPaper(Sheet::West, QPointF(16, 40));
-        const QPointF wLeft = world.paper(Sheet::West).worldOrigin;
-        dragPaper(Sheet::East, QPointF(wLeft.x() + 400.0, wLeft.y() + 320.0 - 206.0));
-        require(!world.seams().isEmpty() && closeTo(world.window(Sheet::East).left(), world.window(Sheet::West).right()),
-                "East ferry did not dock to West Right Doorway R2");
-
-        // Push Crate LEFT out of East onto Button A -> Gate A opens!
-        walkUntil(-1, [&] {
-            return world.crate(0).owner == Sheet::West && world.pressed(QStringLiteral("A")) && crateLocalLeft() <= 326.0;
-        }, "Failed to push ferried Crate onto Button A", 360);
+        // Dock West (right) flush to East (left) aligning floors (y=184, accounting for East's cropTop=26!),
+        // then push Crate as mobile laser shield onto Button A!
+        const qreal eastCropTop = world.paper(Sheet::East).cropRect.top();
+        dragPaper(Sheet::East, QPointF(w0.x() + 288.0, w0.y() + eastCropTop));
+        require(!world.seams().isEmpty(), "Cropped West did not dock flush to East");
+        walkUntil(1, [&] {
+            return world.crate(0).owner == Sheet::East && world.pressed(QStringLiteral("A")) && crateLocalLeft() >= 196.0;
+        }, "Failed to push Crate across stamped bridge shielding Horizontal Laser L_B onto Button A", 420);
         require(world.pressed(QStringLiteral("A")), "Button A did not stay pressed");
 
-        // 3. Act 2: Walk Player back into East and ride East UP to West Upper-Right Doorway R1 (y=142)
-        walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 48.0; },
-                  "Failed to return to East ferry after pressing Button A", 240);
-        dragPaper(Sheet::East, QPointF(wLeft.x() + 400.0, wLeft.y() + 142.0 - 206.0 + 40.0));
-        // Align East floor y=206 to West Upper-Right floor y=142 -> eastTop = wLeft.y + 142 - 206 = 40 - 64 -> clamp!
-        // Note: West sits at y=40; move West down to y=76 so East aligns cleanly to R1 (76 + 142 - 206 = 12 >= 0)!
-        dragPaper(Sheet::West, QPointF(16, 76));
-        const QPointF wLow = world.paper(Sheet::West).worldOrigin;
-        dragPaper(Sheet::East, QPointF(wLow.x() + 400.0, wLow.y() + 142.0 - 206.0));
-        require(!world.seams().isEmpty(), "East did not dock to West Upper-Right Doorway R1");
-        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 340.0; },
-                  "Failed to enter West Upper-Right ledge via R1", 240);
-        require(closeTo(localFeet(), 142.0) && world.pressed(QStringLiteral("A")),
-                "Player not safely on Upper-Right ledge below Laser L1");
+        // 3. Act 2: Walk back to East's safe left entry floor, dock East (left) to Hub (right) aligning
+        //    East floor (y=184) to Hub entry ledge (y=148) cleanly clear of Lens, and enter Hub!
+        walkUntil(-1, [&] { return world.player().owner == Sheet::East && localLeft() <= 30.0; },
+                  "Failed to return to East entry floor after pressing Button A", 240);
+        dragPaper(Sheet::Hub, QPointF(140, 16));
+        const QPointF h0 = world.paper(Sheet::Hub).worldOrigin;
+        const auto dockHubEv = dragPaper(Sheet::East, QPointF(h0.x() + 312.0, h0.y() + 148.0 - 184.0 + eastCropTop));
+        require(dockHubEv.reset == ResetReason::None && !world.seams().isEmpty(),
+                QStringLiteral("East did not cleanly dock to Hub (reset=%1 seams=%2)")
+                    .arg(int(dockHubEv.reset)).arg(world.seams().size()));
+        walkUntil(-1, [&] { return world.player().owner == Sheet::Hub && localLeft() <= 270.0; },
+                  "Failed to enter Hub right entry ledge", 200);
+        require(closeTo(localFeet(), 148.0) && world.pressed(QStringLiteral("A")),
+                "Player not safely on Hub right entry ledge");
 
-        // 4. Act 3 Anti-Skip: a single horizontal bar stamped under Upper Ceiling Spikes (y=14..38) CANNOT block
-        //    Laser L1 (y=36), proving the cross-window composite ┛ is strictly necessary!
-        require(dragPaper(Sheet::Trace, QPointF(wLow.x() + 266.0, wLow.y() + 104.0)).inkAction == InkAction::Captured,
-                "Failed to trace single horizontal bar for Act 3 anti-skip check");
+        // 4. Act 3 Anti-Skip: single flat bar stamped under Hub Ceiling Spikes (y=14..38) CANNOT block Laser L_C (y=34)!
+        const QPointF wCur = world.paper(Sheet::West).worldOrigin;
+        require(dragPaper(Sheet::Trace, QPointF(wCur.x() + 72.0, wCur.y() - 12.0)).inkAction == InkAction::Captured,
+                "Failed to trace flat ceiling bar for Act 3 anti-skip check");
         const QPointF flatOff = world.ink().carryLocalRect.topLeft();
-        require(dragPaper(Sheet::Trace, QPointF(wLow.x() + 162.0 - flatOff.x(), wLow.y() + 44.0 - flatOff.y())).inkAction
+        require(dragPaper(Sheet::Trace, QPointF(h0.x() + 136.0 - flatOff.x(), h0.y() + 44.0 - flatOff.y())).inkAction
                     == InkAction::Stamped,
-                "Single horizontal bar anti-skip placement failed");
-        require(!world.laserSegments().isEmpty() && world.laserSegments().front().end.x() - wLow.x() < 24.0,
-                "Single horizontal bar under ceiling spikes should NOT block Laser L1 (y=36)!");
+                "Flat bar anti-skip placement in Hub failed");
+        bool hubLaserBlocked = false;
+        for (const auto &seg : world.laserSegments()) {
+            if (qAbs(seg.start.y() - (h0.y() + 34.0)) < 1.0 && seg.end.x() - h0.x() > 40.0)
+                hubLaserBlocked = true;
+        }
+        require(!hubLaserBlocked, "Flat bar below Hub ceiling spikes should NOT block Laser L_C (y=34)!");
 
-        // 5. Act 3 Solution: Cross-window compose ┛ across West (beam y=142..160) + East (pillar x=0..18, y=6..70)!
-        //    Align East so its pillar bottom (y=70) meets West's beam bottom (y=160) -> eastTop = wLow.y + 90.
-        dragPaper(Sheet::East, QPointF(wLow.x() + 400.0, wLow.y() + 90.0));
-        require(dragPaper(Sheet::Trace, QPointF(wLow.x() + 294.0, wLow.y() + 86.0)).inkAction == InkAction::Captured,
-                "Failed to cross-window capture ┛ across West and East");
+        // 5. Act 3 Solution: Cross-window compose ┛ from TWO NATURAL ROOMS (ZERO artificial blocks!):
+        //    West's natural ceiling (y=0..16) + East's natural upper-left doorway wall (x=0..16, y=26..104)!
+        //    Park Hub at (12, 8) cleanly out of the way, then dock West (152, 224) + East (440, 162)!
+        dragPaper(Sheet::Hub, QPointF(12, 8));
+        const QPointF hFinal = world.paper(Sheet::Hub).worldOrigin;
+        dragPaper(Sheet::West, QPointF(152, 224));
+        const QPointF wJoin = world.paper(Sheet::West).worldOrigin;
+        dragPaper(Sheet::East, QPointF(wJoin.x() + 288.0, wJoin.y() - 88.0 + eastCropTop));
+        // Resize Trace to 132x84 to capture both natural architectural pieces into one rigid ┛!
+        require(cropRight(Sheet::Trace, 132.0).reset == ResetReason::None
+                    && cropBottom(Sheet::Trace, 84.0).reset == ResetReason::None,
+                "Failed to resize Trace to 132x84 for cross-window ┛ capture");
+        require(dragPaper(Sheet::Trace, QPointF(wJoin.x() + 180.0, wJoin.y() - 60.0)).inkAction == InkAction::Captured,
+                "Failed to cross-window capture ┛ from West ceiling + East upper-left wall");
         require(world.ink().carryPieces.size() == 2,
-                QStringLiteral("Cross-window ┛ should contain 2 pieces, got %1").arg(world.ink().carryPieces.size()));
+                QStringLiteral("Cross-window architectural ┛ should contain 2 pieces, got %1")
+                    .arg(world.ink().carryPieces.size()));
         shot("03-compose-L.png");
 
-        // Stamp ┛ freely in the Upper Pit: bar sits cleanly BELOW ceiling spikes (y=58..76), while vertical fin
-        // sits CLEAR to the RIGHT of ceiling spikes (x=270..288, y=12..76) and blocks Red Laser L1 (y=36)!
-        const QPointF jCarryOffset = world.ink().carryLocalRect.topLeft();
-        require(dragPaper(Sheet::Trace, QPointF(wLow.x() + 166.0 - jCarryOffset.x(), wLow.y() + 12.0 - jCarryOffset.y())).inkAction
-                    == InkAction::Stamped && world.ink().stampedSheet == Sheet::West,
-                "Failed to free-stamp cross-window ┛ into West Upper Pit");
-        dragPaper(Sheet::Trace, QPointF(710, 8));
-        require(!world.laserSegments().isEmpty() && world.laserSegments().front().end.x() - wLow.x() >= 260.0,
-                "Stamped ┛ vertical fin did not block Red Laser L1");
+        // Free-stamp ┛ in Hub: bar clears y=14..38 ceiling spikes while right fin stands clear of spikes to block y=34 Laser L_C!
+        const QPointF jOff = world.ink().carryLocalRect.topLeft();
+        require(dragPaper(Sheet::Trace, QPointF(hFinal.x() + 136.0 - jOff.x(), hFinal.y() + 6.0 - jOff.y())).inkAction
+                    == InkAction::Stamped && world.ink().stampedSheet == Sheet::Hub,
+                "Failed to free-stamp cross-window ┛ into Hub");
+        dragPaper(Sheet::Trace, QPointF(600, 16));
+        hubLaserBlocked = false;
+        for (const auto &seg : world.laserSegments()) {
+            if (qAbs(seg.start.y() - (hFinal.y() + 34.0)) < 1.0 && seg.end.x() - hFinal.x() >= 228.0)
+                hubLaserBlocked = true;
+        }
+        require(hubLaserBlocked, "Stamped architectural ┛ vertical fin did not block Hub Laser L_C");
 
-        // Walk player to edge of safe ledge right under ┛ (x<=278), cover pit with Lens (x=114..294),
-        // float safely onto ┛ underside (y=76), glide past ceiling & floor spikes, exit chimney -> Goal!
-        walkUntil(-1, [&] { return localLeft() <= 278.0; },
-                  "Failed to step under right end of stamped ┛", 180);
-        dragPaper(Sheet::Lens, QPointF(wLow.x() + 114.0, wLow.y()));
-        require(cropRight(Sheet::Lens, 180.0).reset == ResetReason::None, "Failed to widen Lens over Upper Pit");
+        // Step under right end of ┛, place Lens over Hub pit (x=104..264), glide inverted under ┛ -> 40px chimney -> Gate A -> Goal!
+        walkUntil(-1, [&] { return localLeft() <= 236.0; }, "Failed to step under stamped ┛ in Hub", 180);
+        dragPaper(Sheet::Lens, QPointF(hFinal.x() + 104.0, hFinal.y()));
+        require(cropRight(Sheet::Lens, 160.0).reset == ResetReason::None, "Failed to widen Lens over Hub pit");
         settle(36);
         shot("04-umbrella-underside.png");
-        walkUntil(-1, [&] { return localLeft() <= 122.0 && closeTo(localTop(), 14.0); },
-                  "Failed to glide inverted under ┛ and float up safe chimney", 320);
-        // Move Lens left over laser-free Upper-Left Goal terrace, walk through open Gate A, drop onto y=60 -> Goal!
-        dragPaper(Sheet::Lens, QPointF(wLow.x() + 14.0, wLow.y()));
-        walkUntil(-1, [&] { return localLeft() <= 68.0; }, "Failed to walk inverted through open Gate A", 180);
-        dragPaper(Sheet::Lens, QPointF(workSize.width() - world.window(Sheet::Lens).width() - 4, 40));
+        walkUntil(-1, [&] { return localLeft() <= 112.0 && closeTo(localTop(), 14.0); },
+                  "Failed to glide inverted under ┛ and float up 40px safe chimney", 320);
+        dragPaper(Sheet::Lens, QPointF(hFinal.x() + 14.0, hFinal.y()));
+        walkUntil(-1, [&] { return localLeft() <= 60.0; }, "Failed to walk inverted through open Gate A", 180);
+        dragPaper(Sheet::Lens, QPointF(workSize.width() - world.window(Sheet::Lens).width() - 4, 24));
         settle(32);
-        walkUntil(-1, [&] { return world.completed(); }, "Failed to collect Bridge Paper Corner", 180);
-        require(world.completed() && world.player().owner == Sheet::West && world.pressed(QStringLiteral("A")),
-                "Stage 07 A+B completion check failed");
+        walkUntil(-1, [&] { return world.completed(); }, "Failed to collect Bridge Paper Corner in Hub", 180);
+        require(world.completed() && world.player().owner == Sheet::Hub && world.pressed(QStringLiteral("A")),
+                "Stage 07 V3 completion check failed");
         shot("05-finish.png");
 
-        out << "PASS 4-window A+B layout, cross-page stamping into movable East ferry, Crate transport L1->East->R2->Button A, "
-               "cross-window ┛ composition across West+East seam, free-stamp laser blocking + anti-gravity underside crossing, "
-               "and Bridge Paper Corner collection\n"
+        out << "PASS 5-window architectural layout (zero artificial blocks), West right-crop & East top-crop laser cutoffs, "
+               "resizable Trace (104x76->128x52->132x84), Crate-as-mobile-laser-shield across stamped East bridge to Button A, "
+               "cross-window ┛ from West ceiling + East wall, Hub ceiling-spike+laser anti-skip, and Bridge Paper Corner collection\n"
             << "VERIFY_BORROW_OK" << Qt::endl;
         return 0;
     } catch (const std::exception &ex) {
@@ -3470,14 +3509,14 @@ int verifyInk(const QString &output)
                  QStringLiteral("教程  初印"),
                  QStringLiteral("01  纸隙浮桥"),
                  QStringLiteral("描图窗"),
-                 QStringLiteral("1  拖描图窗盖住实线样板 · 松手取印"),
-                 QStringLiteral("1  已盖住样板 · 松手取印"),
-                 QStringLiteral("2  把印迹拖到虚线缺口 · 松手成形"),
-                 QStringLiteral("2  未对准虚线缺口 · 再拖松手"),
-                 QStringLiteral("2  已对准缺口 · 松手成形"),
-                 QStringLiteral("2  缺口被挡 · 走开再放"),
-                 QStringLiteral("3  跳上实体印板 · 前往终点"),
-                 QStringLiteral("3  印板已成形 · 前往终点"),
+                 QStringLiteral("1  先拖右窗靠左窗 · 拼合双窗"),
+                 QStringLiteral("2  拖描图窗盖双窗实线 · 松手取印"),
+                 QStringLiteral("2  再往边拖 · 盖住双窗实线"),
+                 QStringLiteral("2  已盖双窗实线 · 松手取印"),
+                 QStringLiteral("3  把印迹放进左窗 · 松手成形"),
+                 QStringLiteral("3  拖到左窗内 · 松手成形"),
+                 QStringLiteral("3  印迹被挡 · 走开再放"),
+                 QStringLiteral("4  印板可挡光 · 跳上前往终点"),
                  QStringLiteral("教程完成"),
                  QStringLiteral("可改印时会替换原印板"),
                  QStringLiteral("Enter 进入第一幕 · R 重置 · Esc 退出"),
@@ -3527,15 +3566,15 @@ int verifyInk(const QString &output)
         const auto moveTrace = [&](QPointF topLeft) { return dragSheet(Sheet::Trace, topLeft); };
         const auto composeAndStampL = [&] {
             const QRectF wRect = world.window(Sheet::West);
-            // Slide East flush against West's right edge -> joins West fin (422..440, 42..108) + East bar (0..96, 92..108) into ┗
+            // Slide East flush against West's right edge -> joins West upper wall (404..420, 0..86) + East balcony (0..156, 70..86) into ┗
             dragSheet(Sheet::East, QPointF(wRect.right(), wRect.top()));
-            const QPointF capturePos(wRect.left() + 414.0, wRect.top() + 30.0);
+            const QPointF capturePos(wRect.left() + 394.0, wRect.top() + 8.0);
             require(moveTrace(capturePos).inkAction == InkAction::Captured
                         && world.ink().hasCarry && world.ink().carryPieces.size() == 2,
                     "Cross-window release over West+East did not capture 2-piece ┗ shape");
-            // Free-stamp ┗ into West: left fin blocks y=136 red laser; bottom bar at y=182..198 forms laser-free step!
+            // Free-stamp ┗ into West: left fin blocks y=128 red laser; bottom bar at y=168..184 forms laser-free step!
             const QPointF carryOff = world.ink().carryLocalRect.topLeft();
-            const QPointF stampPos(wRect.left() + 136.0 - carryOff.x(), wRect.top() + 132.0 - carryOff.y());
+            const QPointF stampPos(wRect.left() + 136.0 - carryOff.x(), wRect.top() + 114.0 - carryOff.y());
             require(moveTrace(stampPos).inkAction == InkAction::Stamped
                         && world.ink().stamped && world.ink().stampedSheet == Sheet::West,
                     "Free-stamp release did not build composite ┗ platform");
@@ -3548,7 +3587,7 @@ int verifyInk(const QString &output)
         {
             const QRectF wRect = world.window(Sheet::West);
             dragSheet(Sheet::East, QPointF(wRect.right(), wRect.top()));
-            require(moveTrace(QPointF(wRect.left() + 414.0, wRect.top() + 30.0)).inkAction == InkAction::Captured
+            require(moveTrace(QPointF(wRect.left() + 394.0, wRect.top() + 8.0)).inkAction == InkAction::Captured
                         && world.ink().hasCarry && world.ink().carryPieces.size() == 2,
                     "Mouse release over West+East did not capture composite ┗ ink");
             shot("02-captured.png");
@@ -3560,7 +3599,7 @@ int verifyInk(const QString &output)
                         && !world.ink().stamped && world.ink().hasCarry,
                     "An off-paper release must preserve the copy without building a platform");
             const QPointF carryOff = world.ink().carryLocalRect.topLeft();
-            require(moveTrace(QPointF(wRect.left() + 136.0 - carryOff.x(), wRect.top() + 132.0 - carryOff.y())).inkAction
+            require(moveTrace(QPointF(wRect.left() + 136.0 - carryOff.x(), wRect.top() + 114.0 - carryOff.y())).inkAction
                         == InkAction::Stamped && world.ink().stamped,
                     "Free-stamp release in open West area did not build ┗ platform");
             moveTrace(QPointF(680, 120));
@@ -3607,20 +3646,20 @@ int verifyInk(const QString &output)
             key(west, Qt::Key_A, false);
         };
         const auto finishTutorialRoute = [&] {
-            // Walk cleanly under ┗ (y=198..266) past its right edge (x=250), jump straight up past y=182,
-            // steer left onto the laser-free ┗ step, then jump right onto the Goal cliff!
-            walk(258, 120);
+            // Walk cleanly under ┗ (y=188..246) past its right edge, jump straight up,
+            // steer left onto the laser-free ┗ step (~y=172), then jump right onto the Goal cliff (y=148)!
+            walk(254, 120);
             jump();
             for (int i = 0; i < 16; ++i)
                 game.fixedStep();
-            walkLeft(210, 24);
+            walkLeft(206, 24);
             for (int i = 0; i < 24; ++i)
                 game.fixedStep();
-            require(world.player().onGround && bottom() < 196.0 && bottom() > 170.0,
+            require(world.player().onGround && bottom() < 190.0 && bottom() > 160.0,
                     QString("Player did not land on the printed ┗ step: x=%1 feet=%2").arg(left()).arg(bottom()));
             walk(236, 24);
             jump();
-            walk(400, 90);
+            walk(390, 90);
             require(world.completed(), QString("Printed ┗ route did not reach flag: x=%1 feet=%2").arg(left()).arg(bottom()));
         };
         finishTutorialRoute();
@@ -3834,10 +3873,10 @@ int verifyIntegratedTutorials(const QString &destination)
         const auto stamp = [&] {
             const QRectF wRect = world.window(Sheet::West);
             dragPaper(Sheet::East, QPointF(wRect.right(), wRect.top()));
-            require(dragPaper(Sheet::Trace, QPointF(wRect.left() + 414.0, wRect.top() + 30.0)).inkAction == InkAction::Captured,
+            require(dragPaper(Sheet::Trace, QPointF(wRect.left() + 394.0, wRect.top() + 8.0)).inkAction == InkAction::Captured,
                     "07 failed to pick up cross-window ┗ ink");
             const QPointF carryOff = world.ink().carryLocalRect.topLeft();
-            require(dragPaper(Sheet::Trace, QPointF(wRect.left() + 136.0 - carryOff.x(), wRect.top() + 132.0 - carryOff.y())).inkAction
+            require(dragPaper(Sheet::Trace, QPointF(wRect.left() + 136.0 - carryOff.x(), wRect.top() + 114.0 - carryOff.y())).inkAction
                         == InkAction::Stamped,
                     "07 failed to free-stamp its ┗ platform");
             dragPaper(Sheet::Trace, QPointF(680, 120));
@@ -3847,12 +3886,12 @@ int verifyIntegratedTutorials(const QString &destination)
         advance(1);
         require(game.isStageTutorial() && !world.ink().stamped, "07 tutorial reset did not clear the stamp");
         stamp();
-        walk(1, 120, [&] { return localLeft(Sheet::West) >= 258; });
+        walk(1, 120, [&] { return localLeft(Sheet::West) >= 254; });
         jump();
         advance(16);
-        walk(-1, 24, [&] { return localLeft(Sheet::West) <= 210; });
+        walk(-1, 24, [&] { return localLeft(Sheet::West) <= 206; });
         advance(24);
-        require(world.player().onGround && localBottom() < 196.0 && localBottom() > 170.0,
+        require(world.player().onGround && localBottom() < 190.0 && localBottom() > 160.0,
                 "07 did not land on the tutorial's printed ┗ platform");
         walk(1, 24, [&] { return localLeft(Sheet::West) >= 236; });
         jump();

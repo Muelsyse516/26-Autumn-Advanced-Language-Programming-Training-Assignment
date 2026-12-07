@@ -1130,6 +1130,15 @@ void drawVersoPrompt(QPainter &p, const QSizeF &size, const WorldSimulation &wor
     p.restore();
 }
 
+bool inkTutorialDocked(const WorldSimulation &world)
+{
+    const QRectF w = world.window(Sheet::West);
+    const QRectF e = world.window(Sheet::East);
+    return !w.isEmpty() && !e.isEmpty()
+        && qAbs(e.left() - w.right()) <= 14.0
+        && qAbs(e.top() - w.top()) <= 26.0;
+}
+
 void drawInkTutorialPrompt(QPainter &p, const QSizeF &size, const WorldSimulation &world, const SketchVfx *vfx)
 {
     if (!isInkTutorial(world.level()) || world.completed())
@@ -1138,9 +1147,43 @@ void drawInkTutorialPrompt(QPainter &p, const QSizeF &size, const WorldSimulatio
     if (alpha <= 0.01)
         return;
     const auto &ink = world.ink();
+    const bool freeMode = world.level().inkPuzzle && world.level().inkPuzzle->freeStamp;
     QString text;
     QColor accent(196, 134, 44, 215);
-    if (!ink.hasCarry && !ink.stamped) {
+    if (freeMode) {
+        const bool docked = inkTutorialDocked(world);
+        if (!ink.hasCarry && !ink.stamped) {
+            if (!docked) {
+                text = QStringLiteral("1  先拖右窗靠左窗 · 拼合双窗");
+            } else {
+                const auto preview = world.inkPreviewCaptureWorldRects();
+                if (preview.size() >= 2) {
+                    text = QStringLiteral("2  已盖双窗实线 · 松手取印");
+                    accent = QColor(47, 158, 143, 215);
+                } else if (!preview.isEmpty()) {
+                    text = QStringLiteral("2  再往边拖 · 盖住双窗实线");
+                } else {
+                    text = QStringLiteral("2  拖描图窗盖双窗实线 · 松手取印");
+                }
+            }
+        } else if (ink.hasCarry && !ink.stamped) {
+            const bool aligned = world.inkTargetAligned();
+            const bool blocked = aligned && world.inkTargetBlocked();
+            if (blocked) {
+                text = QStringLiteral("3  印迹被挡 · 走开再放");
+                accent = QColor(186, 68, 54, 215);
+            } else if (aligned) {
+                text = QStringLiteral("3  把印迹放进左窗 · 松手成形");
+                accent = QColor(47, 158, 143, 215);
+            } else {
+                text = QStringLiteral("3  拖到左窗内 · 松手成形");
+                accent = QColor(186, 108, 42, 215);
+            }
+        } else {
+            accent = QColor(47, 158, 143, 215);
+            text = QStringLiteral("4  印板可挡光 · 跳上前往终点");
+        }
+    } else if (!ink.hasCarry && !ink.stamped) {
         if (world.inkCanCapture()) {
             text = QStringLiteral("1  已盖住样板 · 松手取印");
             accent = QColor(47, 158, 143, 215);
@@ -1937,6 +1980,57 @@ void drawInkPageLayer(QPainter &p, Sheet sheet, const QRectF &content, const Wor
     if (spec.freeStamp) {
         drawSeamRegistrationTicks(p, sheet, visible, offset, world, dirty);
         drawFixedBindingMarks(p, sheet, visible, world, dirty);
+        if (isInkTutorial(world.level()) && !world.completed()) {
+            const bool docked = inkTutorialDocked(world);
+            const qreal pulse = 0.55 + 0.45 * qSin(time * 5.2);
+            if (!ink.hasCarry && !ink.stamped) {
+                if (!docked) {
+                    p.save();
+                    const QColor guide(214, 142, 42, qRound(140 + 85 * pulse));
+                    if (sheet == Sheet::West) {
+                        const QRectF edgeMark = QRectF(402, 18, 18, 70).translated(offset);
+                        p.fillRect(edgeMark, QColor(232, 168, 56, qRound(26 + 24 * pulse)));
+                        p.setPen(QPen(guide, 2.2, Qt::DashLine, Qt::RoundCap));
+                        p.drawLine(QPointF(edgeMark.right() - 2.0, edgeMark.top()),
+                                   QPointF(edgeMark.right() - 2.0, edgeMark.bottom()));
+                    } else if (sheet == Sheet::East) {
+                        const QRectF barMark = QRectF(0, 68, 108, 20).translated(offset);
+                        p.fillRect(barMark, QColor(232, 168, 56, qRound(26 + 24 * pulse)));
+                        const qreal shift = qSin(time * 5.2) * 3.5;
+                        const QPointF tip(12.0 - shift, 52.0 + offset.y());
+                        p.setPen(QPen(guide, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                        p.drawLine(tip + QPointF(24.0, 0), tip);
+                        p.drawPolyline(QPolygonF{tip + QPointF(8.0, -6.0), tip, tip + QPointF(8.0, 6.0)});
+                    }
+                    p.restore();
+                } else {
+                    // Highlight the joined West+East ┗ region for Step 2 tracing.
+                    p.save();
+                    const QColor guide(214, 142, 42, qRound(145 + 80 * pulse));
+                    QPen dashPen(guide, 1.8, Qt::DashLine, Qt::RoundCap);
+                    dashPen.setDashPattern({5.0, 4.0});
+                    dashPen.setDashOffset(-std::fmod(time * 20.0, 9.0));
+                    p.setPen(dashPen);
+                    p.setBrush(QColor(232, 168, 56, qRound(24 + 22 * pulse)));
+                    if (sheet == Sheet::West)
+                        p.drawRect(QRectF(402, 16, 18, 72).translated(offset));
+                    else if (sheet == Sheet::East)
+                        p.drawRect(QRectF(0, 68, 106, 20).translated(offset));
+                    p.restore();
+                }
+            } else if (ink.hasCarry && !ink.stamped && sheet == Sheet::West) {
+                // Soft, non-restrictive suggested ┗ stamp zone in West (Step 3).
+                p.save();
+                const QColor hint(47, 158, 143, qRound(110 + 75 * pulse));
+                QPen dashPen(hint, 1.5, Qt::DashLine, Qt::RoundCap);
+                dashPen.setDashPattern({5.0, 4.0});
+                p.setPen(dashPen);
+                p.setBrush(QColor(47, 158, 143, qRound(16 + 16 * pulse)));
+                p.drawRect(QRectF(136, 118, 16, 68).translated(offset));
+                p.drawRect(QRectF(152, 170, 96, 16).translated(offset));
+                p.restore();
+            }
+        }
         if (ink.stamped && sheet == ink.stampedSheet) {
             const QRectF bounds = ink.stampedLocalRect.translated(offset);
             if (visible.intersects(bounds.adjusted(-16, -16, 16, 16))
@@ -3261,6 +3355,16 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
                 const QRectF ghostArea = world.inkCarryWorldRect().translated(-origin).adjusted(-16, -16, 16, 16);
                 add(ghostArea);
             }
+            if (isInkTutorial(world.level()) && !world.completed()) {
+                if (!ink.hasCarry && !ink.stamped) {
+                    if (sheet == Sheet::West)
+                        add(QRectF(396, 12, 28, 82).translated(offset));
+                    else if (sheet == Sheet::East)
+                        add(QRectF(0, 36, 114, 58).translated(offset));
+                } else if (ink.hasCarry && !ink.stamped && sheet == Sheet::West) {
+                    add(QRectF(130, 112, 124, 80).translated(offset));
+                }
+            }
             if (sheet == Sheet::West) {
                 const bool bridgeCorner = world.level().goalStyle == GoalStyle::BridgeCorner;
                 const qreal w = qMin(bridgeCorner ? 260.0 : 312.0, qMax(140.0, local.width() - 28.0));
@@ -3271,9 +3375,11 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
                     const QRectF prompt((local.width() - pw) * 0.5, 36.0, pw, 26.0);
                     const bool aligned = world.inkTargetAligned();
                     const bool blocked = aligned && world.inkTargetBlocked();
+                    const int previewCount = qMin(3, int(world.inkPreviewCaptureWorldRects().size()));
                     const int promptPose = (ink.hasCarry ? 1 : 0) | (ink.stamped ? 2 : 0)
-                        | (world.inkCanCapture() ? 4 : 0) | (aligned ? 8 : 0) | (blocked ? 16 : 0)
-                        | (world.completed() ? 64 : 0) | (vfx.bannerAlpha() > 0.01 ? 128 : 0);
+                        | (inkTutorialDocked(world) ? 4 : 0) | (aligned ? 8 : 0) | (blocked ? 16 : 0)
+                        | (previewCount << 5) | (world.completed() ? 128 : 0)
+                        | (vfx.bannerAlpha() > 0.01 ? 256 : 0);
                     item(world.completed() ? QRectF() : prompt.adjusted(-6, -6, 6, 6), promptPose);
                     if (!world.completed() && vfx.bannerAlpha() > 0.01)
                         add(prompt.adjusted(-6, -6, 6, 6));
