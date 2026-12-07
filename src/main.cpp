@@ -940,14 +940,14 @@ void verifyControls(Run &run, QTextStream &out)
                 continue;
             constexpr std::array<QStringView, sheets.size()> titles{
                 u"The World in Windows", u"The World in Windows · East", u"The World in Windows · North",
-                u"The World in Windows · Hub", u"The World in Windows · Lens"
+                u"The World in Windows · Hub", u"The World in Windows · Lens", u"The World in Windows · Trace"
             };
             run.check(window.windowTitle() == titles[sheetIndex(sheet)] && window.frameGeometry() == window.geometry()
                       && window.mask().isEmpty() && window.size() == size.initial, "native paper frame or title is wrong");
             assertHit(window, {44, 78});
-            if (isLens(sheet)) {
+            if (isOverlay(sheet)) {
                 run.check(window.windowFlags().testFlag(Qt::WindowStaysOnTopHint)
-                          && window.testAttribute(Qt::WA_TranslucentBackground), "Lens is not translucent and topmost");
+                          && window.testAttribute(Qt::WA_TranslucentBackground), "Overlay is not translucent and topmost");
             }
         }
     }
@@ -1576,7 +1576,7 @@ void verifyStepBatches(const Levels &levels, const QList<RecordedStep> &steps, Q
                 for (const Sheet sheet : sheets) {
                     require(world.paper(sheet).worldOrigin == reference.paper(sheet).worldOrigin
                             && world.paper(sheet).cropRect == reference.paper(sheet).cropRect, label + " crop differs");
-                    if (!isLens(sheet)) {
+                    if (!isOverlay(sheet)) {
                         for (const auto &button : world.level().page(sheet).buttons)
                             require(world.pressed(button.id) == reference.pressed(button.id), label + " button differs");
                         for (const auto &receiver : world.level().page(sheet).receivers)
@@ -1705,7 +1705,7 @@ void verifyRasterCache(const Levels &levels, QTextStream &out)
                     QPainter painter(&image);
                     if (dirty != QRegion(QRect(QPoint(), dip)))
                         painter.setClipRegion(dirty);
-                    if (isLens(sheet) && !isolated) {
+                    if (isOverlay(sheet) && !isolated) {
                         painter.setCompositionMode(QPainter::CompositionMode_Source);
                         painter.fillRect(QRect(QPoint(), dip), Qt::transparent);
                         painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
@@ -1713,7 +1713,7 @@ void verifyRasterCache(const Levels &levels, QTextStream &out)
                     painter.setWorldTransform(transform);
                     SketchPainter::paint(painter, sheet, content, world, {}, &game.vfx(), {}, false, false,
                                          renderCache, game.displayScale(), renderCache ? dirty : QRegion(),
-                                         isLens(sheet) && isolated);
+                                         isOverlay(sheet) && isolated);
                 };
                 const auto fresh = [&] {
                     QImage image(size, QImage::Format_ARGB32_Premultiplied);
@@ -1728,13 +1728,13 @@ void verifyRasterCache(const Levels &levels, QTextStream &out)
                 render(whole, &cache, full);
                 // Full-page hatching and the four-frame assets are the new rendering contract.
                 // A fresh cache must reproduce the warmed renderer at the same coordinates.
-                if (isLens(sheet) || frame == 0 || frame == 13 || frame == 18 || frame == 29) {
+                if (isOverlay(sheet) || frame == 0 || frame == 13 || frame == 18 || frame == 29) {
                     auto cold = fresh();
                     RenderCache freshCache;
                     render(cold, &freshCache, full);
                     assertPixels(cold, whole, label + " cold cache");
                 }
-                if (isLens(sheet) && (frame == 8 || frame == 12 || frame == 29)) {
+                if (isOverlay(sheet) && (frame == 8 || frame == 12 || frame == 29)) {
                     auto overlay = fresh();
                     render(overlay, &cache, full, false);
                     assertPixels(overlay, whole, label + " Lens compositing on transparent pixels");
@@ -2174,14 +2174,15 @@ int verifyBorrowStep(const QString &output)
     try {
         const auto level = createBorrowStepLevel();
         require(level.inkPuzzle.has_value() && level.goalStyle == GoalStyle::BridgeCorner
+                    && level.lensAntiGravity && level.inkPuzzle->cropTemplate
+                    && level.inkPuzzle->traceSheet == Sheet::Trace
                     && Handwriting::isSupported(level.title)
                     && Handwriting::isSupported(QStringLiteral("手账收纸 · Bridge")),
                 "Act 1 level spec, goal style, or handwriting copy invalid");
-        const auto &ink = *level.inkPuzzle;
-        require(!level.horizontalPaperTravel && level.westLiftLatch.isEmpty(),
-                "Act 1 should not use forced horizontal rail or lift latch");
-        require(level.paper(Sheet::East).resizeEdges == Qt::BottomEdge,
-                "Act 1 East paper should expose bottom-edge cropping");
+        require(level.paper(Sheet::East).resizeEdges == Qt::RightEdge,
+                "Act 1 East paper should expose right-edge cropping");
+        require(level.paper(Sheet::Lens).resizeEdges == (Qt::LeftEdge | Qt::RightEdge),
+                "Act 1 Lens should expose horizontal-only resizing");
 
         GameController game(loadLevels(QCoreApplication::applicationDirPath()), QRect(QPoint(), workSize));
         auto &west = game.window(Sheet::West);
@@ -2193,7 +2194,7 @@ int verifyBorrowStep(const QString &output)
         };
         const auto dragPaper = [&](Sheet sheet, QPointF targetTopLeft) {
             auto &win = game.window(sheet);
-            const QPoint local(35, 35);
+            const QPoint local(qMin(24, win.width() / 2), qMin(24, win.height() / 2));
             const QPoint start = win.mapToGlobal(local);
             const QPoint end = game.screenRect(QRectF(targetTopLeft, QSizeF(1, 1))).topLeft() + local;
             mouse(win, QEvent::MouseButtonPress, start);
@@ -2201,35 +2202,46 @@ int verifyBorrowStep(const QString &output)
             mouse(win, QEvent::MouseButtonRelease, end);
             return game.fixedStep();
         };
-        const auto cropEastBottom = [&](qreal targetHeight) {
-            auto &win = game.window(Sheet::East);
-            const qreal current = world.paper(Sheet::East).cropRect.height();
-            const QPoint local(win.width() / 2, win.height() - 3);
+        const auto cropRight = [&](Sheet sheet, qreal targetWidth) {
+            auto &win = game.window(sheet);
+            const qreal current = world.paper(sheet).cropRect.width();
+            const QPoint local(win.width() - 3, win.height() / 2);
             const QPoint start = win.mapToGlobal(local);
-            const QPoint end = start + QPoint(0, qRound((targetHeight - current) * game.displayScale()));
+            const QPoint end = start + QPoint(qRound((targetWidth - current) * game.displayScale()), 0);
             mouse(win, QEvent::MouseButtonPress, start);
             mouse(win, QEvent::MouseMove, end);
             mouse(win, QEvent::MouseButtonRelease, end);
             return game.fixedStep();
         };
-        const auto take = [&] {
-            const auto wOrigin = world.paper(Sheet::West).worldOrigin;
-            require(dragPaper(Sheet::Lens, wOrigin + ink.templateRect.topLeft() - QPointF(18, 29)).inkAction
-                        == InkAction::Captured,
-                    "Mouse did not capture ink template");
+        const auto takeTemplate = [&] {
+            const QRectF tmpl = world.inkTemplateWorldRect();
+            const QSizeF traceSize = world.window(Sheet::Trace).size();
+            const QPointF targetTopLeft(
+                qBound(0.0, tmpl.center().x() - traceSize.width() * 0.5, workSize.width() - traceSize.width()),
+                qBound(0.0, tmpl.center().y() - traceSize.height() * 0.5, workSize.height() - traceSize.height()));
+            const auto ev = dragPaper(Sheet::Trace, targetTopLeft);
+            require(ev.inkAction == InkAction::Captured, "Trace window did not capture visible template");
         };
-        const auto place = [&](QRectF dest) {
-            const auto wOrigin = world.paper(Sheet::West).worldOrigin;
-            return dragPaper(Sheet::Lens, world.window(Sheet::Lens).topLeft()
-                                 + dest.topLeft() + wOrigin - world.inkCarryWorldRect().topLeft()).inkAction;
+        const auto stampSlot = [&] {
+            const QRectF dest = world.inkTargetWorldRect();
+            const QPointF delta = dest.topLeft() - world.inkCarryWorldRect().topLeft();
+            return dragPaper(Sheet::Trace, world.window(Sheet::Trace).topLeft() + delta).inkAction;
         };
-        const auto snapEast = [&](qreal dy) {
+        const auto parkTrace = [&] {
+            dragPaper(Sheet::Trace, QPointF(448, 8));
+        };
+        const auto parkLens = [&] {
+            dragPaper(Sheet::Lens, QPointF(workSize.width() - world.window(Sheet::Lens).width() - 4, 40));
+        };
+        const auto snapEast = [&](qreal westLocalFloorY) {
             const QRectF w = world.window(Sheet::West);
-            dragPaper(Sheet::East, QPointF(w.right() + 6, w.top() + dy));
-            require(world.seams().size() == 1
+            // East main floor is local y=216.
+            const qreal eastTop = world.paper(Sheet::West).worldOrigin.y() + westLocalFloorY - 216.0;
+            dragPaper(Sheet::East, QPointF(w.right() + 6, eastTop));
+            require(!world.seams().isEmpty()
                     && closeTo(world.window(Sheet::East).left(), w.right())
-                    && closeTo(world.window(Sheet::East).top(), w.top() + dy),
-                    QStringLiteral("East did not magnetically snap at dy=%1").arg(dy));
+                    && closeTo(world.window(Sheet::East).top(), eastTop),
+                    QStringLiteral("East did not magnetically snap to West y=%1").arg(westLocalFloorY));
         };
         const auto localLeft = [&] {
             return world.player().body.left() - world.paper(world.player().owner).worldOrigin.x();
@@ -2237,9 +2249,16 @@ int verifyBorrowStep(const QString &output)
         const auto localFeet = [&] {
             return world.player().body.bottom() - world.paper(world.player().owner).worldOrigin.y();
         };
+        const auto localTop = [&] {
+            return world.player().body.top() - world.paper(world.player().owner).worldOrigin.y();
+        };
         const auto crateLocalLeft = [&] {
             const auto &c = world.crate(0);
             return c.body.left() - world.paper(c.owner).worldOrigin.x();
+        };
+        const auto crateLocalTop = [&] {
+            const auto &c = world.crate(0);
+            return c.body.top() - world.paper(c.owner).worldOrigin.y();
         };
         const auto crateLocalFeet = [&] {
             const auto &c = world.crate(0);
@@ -2252,7 +2271,7 @@ int verifyBorrowStep(const QString &output)
             require(allowReset || reset == ResetReason::None, "Unexpected reset while settling");
             return reset;
         };
-        const auto walkUntil = [&](int dir, const auto &done, const QString &msg, int maxTicks = 280) {
+        const auto walkUntil = [&](int dir, const auto &done, const QString &msg, int maxTicks = 320) {
             const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
             key(west, code, true);
             for (int i = 0; i < maxTicks && !done() && !world.completed(); ++i) {
@@ -2261,8 +2280,9 @@ int verifyBorrowStep(const QString &output)
             }
             key(west, code, false);
             require(done() || world.completed(),
-                    msg + QStringLiteral(" owner=%1 x=%2 feet=%3")
-                        .arg(sheetIndex(world.player().owner)).arg(localLeft()).arg(localFeet()));
+                    msg + QStringLiteral(" owner=%1 x=%2 top=%3 feet=%4 crateX=%5 crateTop=%6")
+                        .arg(sheetIndex(world.player().owner)).arg(localLeft()).arg(localTop()).arg(localFeet())
+                        .arg(crateLocalLeft()).arg(crateLocalTop()));
         };
         const auto jumpRun = [&](int dir, int moveTicks, int settleTicks = 0, bool allowReset = false) {
             const int code = dir > 0 ? Qt::Key_D : Qt::Key_A;
@@ -2282,164 +2302,198 @@ int verifyBorrowStep(const QString &output)
             require(allowReset || reset == ResetReason::None, "Unexpected reset during jump");
             return reset;
         };
-        const auto hopOverStartCrate = [&] {
-            walkUntil(1, [&] { return localLeft() >= 110.0; }, "Walk to start crate failed");
-            jumpRun(1, 22, 26);
-            require(world.player().owner == Sheet::West && closeTo(localFeet(), 324.0)
-                        && localLeft() > 188.0 && localLeft() < 236.0,
-                    "Hop over start crate did not land cleanly between crate and roof");
-        };
 
-        // 1. Initial layout, bounds, crate/button/gate setup
+        // 1. Initial 4-window layout inside 853x440 with zero overlap
         const QRectF work(QPointF(), workSize);
-        for (Sheet s : {Sheet::West, Sheet::East, Sheet::Lens})
+        const std::array activeSheets{Sheet::West, Sheet::East, Sheet::Lens, Sheet::Trace};
+        for (Sheet s : activeSheets)
             require(work.contains(world.window(s)), "Initial window clipped outside 853x440 work area");
-        require(!world.window(Sheet::West).intersects(world.window(Sheet::East))
-                && !world.window(Sheet::East).intersects(world.window(Sheet::Lens)),
-                "Initial windows overlap");
-        require(world.crateCount() == 1 && world.seams().isEmpty() && !world.pressed(QStringLiteral("A"))
-                && !level.page(Sheet::East).buttons.isEmpty() && !level.page(Sheet::West).gates.isEmpty(),
-                "Act 1 should start with 1 crate, Button A, Gate A, and no initial seam");
+        for (size_t i = 0; i < activeSheets.size(); ++i) {
+            for (size_t j = i + 1; j < activeSheets.size(); ++j)
+                require(!world.window(activeSheets[i]).intersects(world.window(activeSheets[j])),
+                        "Initial windows overlap");
+        }
+        require(world.crateCount() == 1 && world.seams().isEmpty() && !world.pressed(QStringLiteral("A")),
+                "Initial state should have 1 crate, no seams, and unpressed Button A");
         shot("01-start.png");
 
-        // 2. Anti-skip: without low bridge, player cannot jump across West's lower tunnel pit into cropped East
-        require(cropEastBottom(188.0).reset == ResetReason::None
-                    && closeTo(world.paper(Sheet::East).cropRect.height(), 188.0),
-                "Bottom-edge crop of East failed");
-        snapEast(136.0);
-        hopOverStartCrate();
-        walkUntil(1, [&] { return localLeft() >= 244.0; }, "Walk under tunnel roof failed");
-        require(jumpRun(1, 45, 0, true) == ResetReason::Spikes && world.player().owner == Sheet::West,
-                "Player bypassed missing low bridge into East");
+        // 2. Anti-skip #1: Cropping to Short Bridge (72px) on Turn 1 cannot jump across the 148px gap
+        require(cropRight(Sheet::East, 84.0).reset == ResetReason::None
+                    && closeTo(world.paper(Sheet::East).cropRect.width(), 84.0),
+                "Cropping East right edge to 84px failed");
+        require(closeTo(world.inkTemplateWorldRect().width(), 72.0), "Cropped template width should be 72px");
+        takeTemplate();
+        require(stampSlot() == InkAction::Stamped
+                    && closeTo(world.ink().stampedLocalRect.left(), 260.0)
+                    && closeTo(world.ink().stampedLocalRect.width(), 72.0),
+                "Short bridge did not right-align at x=260..332");
+        parkTrace();
+        walkUntil(1, [&] { return localLeft() >= 82.0; }, "Walk to start edge failed");
+        require(jumpRun(1, 70, 0, true) == ResetReason::Spikes,
+                "Player jumped across open shaft onto short bridge without long bridge");
 
-        // 3. Anti-skip & occupied-slot protection: uncropped East spikes reject crate entry; occupied low slot refuses reprint
-        take();
-        require(place(ink.targetRect) == InkAction::Stamped, "Low bridge not stamped");
-        snapEast(36.0); // East height=288 aligned to West y=324, spikes still exposed
-        walkUntil(1, [&] { return crateLocalLeft() >= 290.0; }, "Push crate onto low bridge failed");
-        take();
-        require(place(ink.alternateTarget) == InkAction::BlockedByBody
-                    && world.ink().stampedLocalRect == ink.targetRect,
-                "Removed low bridge while crate/player occupied it");
+        // 3. Anti-skip #2: Floating up open shaft on Turn 1 and steering right into ceiling spikes triggers reset
+        require(cropRight(Sheet::East, 84.0).reset == ResetReason::None, "Crop East for shaft-drop test failed");
+        takeTemplate();
+        require(stampSlot() == InkAction::Stamped, "Short bridge stamp for shaft-drop test failed");
+        parkTrace();
+        const QPointF wOrigin = world.paper(Sheet::West).worldOrigin;
+        dragPaper(Sheet::Lens, QPointF(wOrigin.x() + 136.0, wOrigin.y()));
+        walkUntil(1, [&] { return localLeft() >= 160.0; }, "Step into shaft for drop test failed");
+        settle(40);
+        require(closeTo(localTop(), 0.0), "Player did not float to top of shaft");
+        walkUntil(1, [&] { return localLeft() >= 224.0; }, "Walk to right shaft edge failed");
+        parkLens();
+        // Drop down past the y=134 beam inside the shaft, then steer right toward Short Bridge -> hits ceiling/floor spikes
+        ResetReason dropResult = ResetReason::None;
+        for (int i = 0; i < 40 && dropResult == ResetReason::None && localTop() < 136.0; ++i)
+            dropResult = game.fixedStep().reset;
         key(west, Qt::Key_D, true);
-        ResetReason spikeHit = ResetReason::None;
-        for (int i = 0; i < 160 && spikeHit == ResetReason::None; ++i)
-            spikeHit = game.fixedStep().reset;
+        for (int i = 0; i < 90 && dropResult == ResetReason::None; ++i)
+            dropResult = game.fixedStep().reset;
         key(west, Qt::Key_D, false);
-        require(spikeHit == ResetReason::Spikes, "Uncropped East bottom spikes did not stop naive entry");
+        require(dropResult == ResetReason::Spikes,
+                QStringLiteral("Ceiling/floor spikes failed to block dropping from shaft onto short bridge x=%1 feet=%2")
+                    .arg(localLeft()).arg(localFeet()));
 
-        // 4. Plausible-looking false route #1 & #2 + safe recovery without pressing R:
-        //    Enter cropped East WITHOUT the crate, lift to Button A (Gate A opens only while standing on it),
-        //    attempt to exit while still cropped high at y=120 (blocked by East upper-left wall),
-        //    then un-crop back to 188 and walk safely back to West start to fetch the crate.
-        take();
-        require(place(ink.targetRect) == InkAction::Stamped, "Low bridge stamp for false route failed");
-        require(cropEastBottom(188.0).reset == ResetReason::None, "Crop East for false route failed");
-        snapEast(136.0);
-        hopOverStartCrate();
+        // 4. Anti-skip #3: Activating Lens over ceiling spikes without bridge kills the crate immediately
+        dragPaper(Sheet::Lens, QPointF(wOrigin.x() + 264.0, wOrigin.y()));
+        require(settle(45, true) == ResetReason::None, "Lens over parked crate in pocket should stay safe under Mid-Right");
+        // Now verify full false route: Long Bridge TOP -> East locked -> R2 Crate -> Long Bridge UNDERSIDE dead-end + blocked reprint + safe recovery!
+        tap(west, Qt::Key_R);
+        takeTemplate();
+        require(closeTo(world.inkCarryWorldRect().width(), 220.0), "Full template capture should be 220px");
+        require(stampSlot() == InkAction::Stamped
+                    && closeTo(world.ink().stampedLocalRect.left(), 112.0)
+                    && closeTo(world.ink().stampedLocalRect.width(), 220.0),
+                "Long bridge did not stamp at x=112..332");
+        parkTrace();
+        snapEast(210.0);
+        shot("02-long-top.png");
         walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 44.0; },
-                  "Walk solo into cropped East failed");
-        require(cropEastBottom(120.0).reset == ResetReason::None
-                    && closeTo(localFeet(), 120.0),
-                "Solo crop-lift to East upper deck failed");
-        walkUntil(1, [&] { return world.pressed(QStringLiteral("A")); }, "Solo step onto Button A failed");
-        walkUntil(-1, [&] { return localLeft() <= 40.0; }, "Step off Button A failed");
-        require(!world.pressed(QStringLiteral("A")), "Gate A stayed open after player left Button A");
-        snapEast(72.0); // Align East's high crop (120) directly to West's upper doorway (192)
-        key(west, Qt::Key_A, true);
-        for (int i = 0; i < 40; ++i)
-            require(game.fixedStep().reset == ResetReason::None, "Unexpected reset at high-crop wall check");
-        key(west, Qt::Key_A, false);
-        require(world.player().owner == Sheet::East && localLeft() >= 17.5,
-                "High-cropped East allowed exiting through upper-left seam wall");
-        // Recover cleanly back to West without resetting!
-        require(cropEastBottom(188.0).reset == ResetReason::None, "Un-crop East for recovery failed");
-        settle(32);
-        require(closeTo(localFeet(), 188.0), "Player did not land on un-cropped East floor");
-        snapEast(136.0);
-        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 240.0; },
-                  "Could not safely recover from East back to West start floor");
+                  "Walk across Long Bridge TOP into East failed");
+        // Verify Gate A blocks Goal
+        key(west, Qt::Key_D, true);
+        for (int i = 0; i < 45; ++i)
+            require(game.fixedStep().reset == ResetReason::None && !world.completed(), "Gate A failed to block Goal");
+        key(west, Qt::Key_D, false);
+        require(localLeft() <= 92.0, "Player passed closed Gate A");
 
-        // 5. Reset check & Plausible false route #3:
-        //    Open Gate A with the crate, un-crop & realign East to West's upper doorway,
-        //    but attempt to cross West's upper chasm WITHOUT re-stamping Slot 2 -> falls safely onto Start Floor.
-        tap(west, Qt::Key_R);
-        require(!world.ink().stamped && !world.ink().hasCarry
-                    && closeTo(world.paper(Sheet::East).cropRect.height(), 288.0)
-                    && world.player().owner == Sheet::West && closeTo(localLeft(), 40.0),
-                "R did not cleanly reset Act 1 state and East crop");
-        take();
-        require(place(ink.targetRect) == InkAction::Stamped, "Low bridge stamp for upper-gap test failed");
-        require(cropEastBottom(188.0).reset == ResetReason::None, "East crop for upper-gap test failed");
-        snapEast(136.0);
-        walkUntil(1, [&] {
-            return world.player().owner == Sheet::East && world.crate(0).owner == Sheet::East
-                && localLeft() >= 38.0;
-        }, "Push crate into East lift shaft failed", 300);
-        require(cropEastBottom(120.0).reset == ResetReason::None
-                    && closeTo(localFeet(), 120.0) && closeTo(crateLocalFeet(), 120.0),
-                "Crop-lift did not carry both player and crate to East Button A deck");
-        walkUntil(1, [&] { return world.pressed(QStringLiteral("A")) && crateLocalLeft() >= 174.0; },
-                  "Push crate onto Button A failed");
-        walkUntil(-1, [&] { return localLeft() <= 56.0; }, "Step back into East lift shaft failed");
-        require(cropEastBottom(188.0).reset == ResetReason::None, "Un-crop East after pressing Button A failed");
-        settle(32);
-        require(world.pressed(QStringLiteral("A")) && closeTo(localFeet(), 188.0)
-                    && closeTo(crateLocalFeet(), 120.0),
-                "Un-cropping East did not preserve crate on Button A while dropping player to doorway");
-        snapEast(4.0); // Realign SAME cropped edge (188) to West upper doorway (192)
+        // Move player to safe left side of East, stitch down to R2 (y=298), enter West Lower-Right
+        walkUntil(-1, [&] { return localLeft() <= 40.0; }, "Step back inside East failed");
+        snapEast(298.0);
         walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 372.0; },
-                  "Could not enter unlocked Gate A onto West upper threshold");
-        require(closeTo(localFeet(), 192.0), "Unexpected West upper threshold height");
-        jumpRun(-1, 55, 25);
-        require(!world.completed() && world.player().owner == Sheet::West && closeTo(localFeet(), 324.0),
-                "Crossed West upper chasm without stamping Slot 2 or failed to fall safely to start floor");
+                  "Enter West Lower-Right via R2 failed");
+        require(closeTo(localFeet(), 298.0), "Unexpected height on R2 entry step");
 
-        // 6. Clean end-to-end solution route to Bridge Pattern Paper Corner
+        // False attempt on Long Bridge underside: move & widen Lens to cover x=156..416, float Crate+Player to y=228!
+        dragPaper(Sheet::Lens, QPointF(wOrigin.x() + 156.0, wOrigin.y()));
+        require(cropRight(Sheet::Lens, 260.0).reset == ResetReason::None, "Widening Lens failed");
+        settle(42);
+        require(closeTo(crateLocalTop(), 228.0) && closeTo(localTop(), 228.0),
+                QStringLiteral("Crate and player did not invert onto Mid-Right underside (p=%1,%2 c=%3,%4 lens=%5..%6)")
+                    .arg(localLeft()).arg(localTop()).arg(crateLocalLeft()).arg(crateLocalTop())
+                    .arg(world.window(Sheet::Lens).left() - wOrigin.x()).arg(world.window(Sheet::Lens).right() - wOrigin.x()));
+        // Push crate midway under Long Bridge and verify underside reprint protection blocks yanking the bridge
+        walkUntil(-1, [&] { return crateLocalLeft() <= 210.0; },
+                  "Push crate under Long Bridge underside failed", 240);
+        require(closeTo(crateLocalTop(), 228.0),
+                "Long Bridge did not keep crate sealed at y=228 beneath shaft");
+        require(cropRight(Sheet::East, 84.0).reset == ResetReason::None, "Crop East while crate inverted failed");
+        takeTemplate();
+        require(stampSlot() == InkAction::BlockedByBody
+                    && closeTo(world.ink().stampedLocalRect.width(), 220.0),
+                "Underside body did not block re-stamping Long Bridge");
+        parkTrace();
+
+        // Safe recovery WITHOUT pressing R: push crate into Lower-Left safe alcove (x<112),
+        // freeing the stamp slot so player can swap to Short Bridge in-place without resetting!
+        dragPaper(Sheet::Lens, QPointF(wOrigin.x() + 8.0, wOrigin.y()));
+        walkUntil(-1, [&] { return crateLocalLeft() <= 56.0 && localLeft() <= 84.0; },
+                  "Safe recovery into Lower-Left alcove failed", 280);
+        parkLens();
+        settle(45);
+        require(closeTo(crateLocalFeet(), 338.0) && closeTo(localFeet(), 338.0),
+                "Crate and player did not land safely on Lower-Left recovery floor");
+        takeTemplate();
+        require(stampSlot() == InkAction::Stamped && closeTo(world.ink().stampedLocalRect.width(), 72.0),
+                "In-place Short Bridge recovery stamp failed after clearing bridge");
+        parkTrace();
         tap(west, Qt::Key_R);
-        take();
-        require(place(ink.targetRect) == InkAction::Stamped, "Solution low bridge stamp failed");
-        require(cropEastBottom(188.0).reset == ResetReason::None, "Solution East initial crop failed");
-        snapEast(136.0);
-        shot("02-crop-low-seam.png");
-        walkUntil(1, [&] {
-            return world.player().owner == Sheet::East && world.crate(0).owner == Sheet::East
-                && localLeft() >= 38.0;
-        }, "Solution push crate into East lift shaft failed", 300);
-        require(cropEastBottom(120.0).reset == ResetReason::None
-                    && closeTo(localFeet(), 120.0) && closeTo(crateLocalFeet(), 120.0),
-                "Solution crop-lift to Button A deck failed");
-        shot("03-east-lift.png");
-        walkUntil(1, [&] { return world.pressed(QStringLiteral("A")) && crateLocalLeft() >= 174.0; },
-                  "Solution push crate onto Button A failed");
-        walkUntil(-1, [&] { return localLeft() <= 56.0; }, "Solution return to East shaft failed");
-        require(cropEastBottom(188.0).reset == ResetReason::None, "Solution un-crop East failed");
-        settle(32);
-        require(world.pressed(QStringLiteral("A")) && closeTo(localFeet(), 188.0),
-                "Solution Button A or cropped floor state wrong after un-crop");
-        take();
-        require(place(ink.alternateTarget) == InkAction::Stamped
-                    && world.ink().stampedLocalRect == ink.alternateTarget,
-                "Solution reprint from low bridge to upper bridge failed");
-        dragPaper(Sheet::Lens, QPointF(674, 12));
-        snapEast(4.0);
-        shot("04-realigned-upper-seam.png");
-        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 236.0; },
-                  "Solution crossing through Gate A and upper ink bridge failed");
-        require(closeTo(localFeet(), 192.0), "Unexpected height on West upper ink bridge");
-        jumpRun(-1, 45, 5);
-        require(world.player().owner == Sheet::West && closeTo(localFeet(), 192.0) && localLeft() < 144.0,
-                "Solution jump onto Bridge Corner ledge failed");
-        if (!world.completed())
-            walkUntil(-1, [&] { return world.completed(); }, "Solution did not collect Bridge Pattern Paper Corner");
-        require(world.completed() && world.player().owner == Sheet::West,
-                "Bridge Pattern Paper Corner not collected");
+
+        // 5. Complete end-to-end solution route!
+        // Act 1: Stamp Long Bridge (220px) -> walk TOP face into East -> stitch down to R2 -> enter West Lower-Right
+        takeTemplate();
+        require(stampSlot() == InkAction::Stamped, "Solution Long Bridge stamp failed");
+        parkTrace();
+        snapEast(210.0);
+        walkUntil(1, [&] { return world.player().owner == Sheet::East && localLeft() >= 36.0; },
+                  "Solution walk across Long Bridge into East failed");
+        snapEast(298.0);
+        walkUntil(-1, [&] { return world.player().owner == Sheet::West && localLeft() <= 372.0; },
+                  "Solution enter West Lower-Right failed");
+
+        // Act 2: Crop East right edge to 84px -> trace 72px Short Bridge -> stamp right-aligned at x=260..332!
+        require(cropRight(Sheet::East, 84.0).reset == ResetReason::None, "Solution crop East to 84px failed");
+        takeTemplate();
+        require(closeTo(world.inkCarryWorldRect().width(), 72.0), "Solution cropped carry width not 72px");
+        require(stampSlot() == InkAction::Stamped
+                    && closeTo(world.ink().stampedLocalRect.left(), 260.0)
+                    && closeTo(world.ink().stampedLocalRect.width(), 72.0),
+                "Solution Short Bridge stamp failed");
+        parkTrace();
+
+        // Act 3: Move & widen Lens to cover underside + shaft (x=156..416) -> float Crate & Player onto Short Bridge underside -> ascend shaft!
+        dragPaper(Sheet::Lens, QPointF(wOrigin.x() + 156.0, wOrigin.y()));
+        require(cropRight(Sheet::Lens, 260.0).reset == ResetReason::None, "Solution widen Lens to 260px failed");
+        settle(42);
+        require(closeTo(crateLocalTop(), 228.0) && closeTo(localTop(), 228.0),
+                "Solution invert onto underside failed");
+        shot("03-short-underside.png");
+        // Push crate left past x=260 -> crate shoots straight UP the open shaft from y=228 to y=0!
+        walkUntil(-1, [&] { return crateLocalLeft() <= 228.0; },
+                  "Solution push crate past short bridge left edge failed", 240);
+        settle(48);
+        require(closeTo(crateLocalTop(), 0.0), "Solution crate did not shoot up vertical shaft to y=0");
+        // Follow crate up shaft to y=0, slip right into upper cavity (x>=264) to get behind crate!
+        walkUntil(-1, [&] { return localLeft() <= 230.0; }, "Solution step player into shaft failed", 120);
+        settle(48);
+        walkUntil(1, [&] { return localLeft() >= 264.0 && closeTo(localTop(), 0.0); },
+                  "Solution player bypass into upper cavity failed", 200);
+
+        // Slide Lens left to cover Ceiling Button A (x=44..92) + shaft + player (x=28..292)
+        dragPaper(Sheet::Lens, QPointF(wOrigin.x() + 28.0, wOrigin.y()));
+        walkUntil(-1, [&] { return world.pressed(QStringLiteral("A")) && crateLocalLeft() <= 54.0; },
+                  "Solution push crate onto Ceiling Button A failed", 360);
+        require(world.pressed(QStringLiteral("A")) && closeTo(crateLocalTop(), 0.0),
+                "Ceiling Button A did not stay pressed");
+        // Narrow Lens to 88px pinned over Ceiling Button A (x=12..100) while player exits Lens!
+        dragPaper(Sheet::Lens, QPointF(wOrigin.x() + 12.0, wOrigin.y()));
+        require(cropRight(Sheet::Lens, 88.0).reset == ResetReason::None, "Solution narrow Lens to 88px failed");
+        walkUntil(1, [&] { return localLeft() >= 96.0; },
+                  "Solution player step outside narrowed Lens failed", 120);
+        settle(40);
+        require(closeTo(localFeet(), 104.0), "Solution player did not land on Upper-Left floor after exiting Lens");
+        require(world.pressed(QStringLiteral("A")), "Narrowed Lens lost Ceiling Button A");
+        shot("04-ceiling-button.png");
+
+        // Act 4: Uncrop East to 244px -> re-trace & re-stamp Long Bridge -> drop safely -> walk into East -> Goal!
+        require(cropRight(Sheet::East, 244.0).reset == ResetReason::None, "Solution uncrop East failed");
+        takeTemplate();
+        require(stampSlot() == InkAction::Stamped && closeTo(world.ink().stampedLocalRect.width(), 220.0),
+                "Solution final Long Bridge re-stamp failed");
+        parkTrace();
+        snapEast(210.0);
+        walkUntil(1, [&] { return world.completed(); },
+                  "Solution final crossing through open Gate A to Bridge Paper Corner failed", 400);
+        require(world.completed() && world.player().owner == Sheet::East && world.pressed(QStringLiteral("A")),
+                "Bridge Pattern Paper Corner not collected cleanly");
         shot("05-finish.png");
 
-        out << "PASS layout clear, bottom-edge crop removes East spikes, tunnel blocks skip without low bridge, "
-               "occupied bridge protected, solo Button A + high-crop wall false route safely recoverable, "
-               "R reset clean, unprinted upper chasm safely blocks skip, full crate-lift + cropped-edge realignment + "
-               "reprint route collects Bridge Pattern Paper Corner\n"
+        out << "PASS 4-window layout (West+East+Lens+Trace), anti-skip short-bridge jump & shaft-drop lip, "
+               "Long Bridge TOP crossing, R2 descent, Long Bridge underside shaft-block + occupied-underside protection, "
+               "East right-edge crop-rubbing (220px->72px), Short Bridge underside shield + vertical shaft crate ascent, "
+               "Ceiling Button A + narrowed Lens pin, final Long Bridge re-stamp and Bridge Paper Corner\n"
             << "VERIFY_BORROW_OK" << Qt::endl;
         return 0;
     } catch (const std::exception &ex) {

@@ -474,7 +474,7 @@ void GameController::requestPaper(Sheet sheet, PaperState target, bool translati
         && !m_world.pressed(liftLatch))
         return;
     if (translation) {
-        if (m_world.level().horizontalPaperTravel && !isLens(sheet))
+        if (m_world.level().horizontalPaperTravel && !isOverlay(sheet))
             target.worldOrigin.setY(m_requested[sheetIndex(sheet)].worldOrigin.y());
         const auto rect = target.worldRect();
         const QPointF clamped(qBound(0.0, rect.x(), qMax(0.0, m_virtualWorkSize.width() - rect.width())),
@@ -483,7 +483,7 @@ void GameController::requestPaper(Sheet sheet, PaperState target, bool translati
     }
     const int index = sheetIndex(sheet);
     m_requested[index] = target;
-    if (translation && !isLens(sheet)) {
+    if (translation && !isOverlay(sheet)) {
         QPointF snap;
         const auto &level = m_world.level();
         const QRectF rect = target.worldRect();
@@ -628,7 +628,8 @@ void GameController::requestPaper(Sheet sheet, PaperState target, bool translati
 
 void GameController::onPaperReleased(Sheet sheet)
 {
-    if (m_world.level().inkPuzzle && isLens(sheet) && m_screen == AppScreen::Playing)
+    if (m_world.level().inkPuzzle && sheet == m_world.level().inkPuzzle->traceSheet
+        && m_screen == AppScreen::Playing)
         m_pendingLensRelease = true;
 }
 

@@ -162,7 +162,10 @@ QRectF WorldSimulation::inkTemplateWorldRect() const
     if (!m_level.inkPuzzle)
         return {};
     const auto &spec = *m_level.inkPuzzle;
-    return spec.templateRect.translated(paper(spec.sourceSheet).worldOrigin);
+    const QRectF raw = spec.templateRect.translated(paper(spec.sourceSheet).worldOrigin);
+    if (!spec.cropTemplate)
+        return raw;
+    return raw.intersected(window(spec.sourceSheet));
 }
 
 QRectF WorldSimulation::inkTargetWorldRect() const
@@ -171,6 +174,16 @@ QRectF WorldSimulation::inkTargetWorldRect() const
         return {};
     const auto &spec = *m_level.inkPuzzle;
     const auto origin = paper(spec.targetSheet).worldOrigin;
+    if (spec.cropTemplate) {
+        if (m_ink.hasCarry) {
+            const qreal width = qBound(1.0, m_ink.carryLocalRect.width(), spec.targetRect.width());
+            const qreal left = spec.alignRight ? (spec.targetRect.right() - width) : spec.targetRect.left();
+            return QRectF(left, spec.targetRect.top(), width, spec.targetRect.height()).translated(origin);
+        }
+        if (m_ink.stamped)
+            return m_ink.stampedLocalRect.translated(origin);
+        return spec.targetRect.translated(origin);
+    }
     if (!spec.alternateTarget.isEmpty()) {
         if (m_ink.hasCarry) {
             const auto center = inkCarryWorldRect().center();
@@ -188,21 +201,29 @@ QRectF WorldSimulation::inkCarryWorldRect() const
 {
     if (!m_level.inkPuzzle || !m_ink.hasCarry)
         return {};
-    const QRectF lens = window(Sheet::Lens);
+    const QRectF lens = window(m_level.inkPuzzle->traceSheet);
     return lens.isEmpty() ? QRectF() : m_ink.carryLocalRect.translated(lens.topLeft());
 }
 
 bool WorldSimulation::inkCanCapture() const
 {
-    if (!m_level.inkPuzzle || (m_ink.stamped && m_level.inkPuzzle->alternateTarget.isEmpty()))
+    if (!m_level.inkPuzzle)
         return false;
     const auto &spec = *m_level.inkPuzzle;
-    const QRectF lens = window(Sheet::Lens);
+    if (m_ink.stamped && !spec.canReprint())
+        return false;
+    const QRectF lens = window(spec.traceSheet);
     if (lens.isEmpty())
         return false;
     const QRectF tmpl = inkTemplateWorldRect();
-    if (!inside(window(spec.sourceSheet), tmpl))
+    if (tmpl.isEmpty())
         return false;
+    if (spec.cropTemplate) {
+        if (tmpl.width() + 0.5 < spec.minTemplateWidth || tmpl.height() + 0.5 < spec.templateRect.height())
+            return false;
+    } else if (!inside(window(spec.sourceSheet), tmpl)) {
+        return false;
+    }
     return lens.adjusted(-1.0, -1.0, 1.0, 1.0).contains(tmpl);
 }
 
@@ -223,9 +244,11 @@ bool WorldSimulation::inkTargetAligned() const
 
 bool WorldSimulation::inkTargetBlocked() const
 {
-    if (!m_level.inkPuzzle || (m_ink.stamped && m_level.inkPuzzle->alternateTarget.isEmpty()))
+    if (!m_level.inkPuzzle)
         return false;
     const auto &spec = *m_level.inkPuzzle;
+    if (m_ink.stamped && !spec.canReprint())
+        return false;
     const QRectF target = inkTargetWorldRect().intersected(window(spec.targetSheet));
     if (target.isEmpty())
         return false;
@@ -237,7 +260,9 @@ bool WorldSimulation::inkTargetBlocked() const
         if (m_ink.stamped) {
             const auto old = m_ink.stampedLocalRect.translated(paper(spec.targetSheet).worldOrigin);
             const bool overlaps = body.body.right() > old.left() && body.body.left() < old.right();
-            if (overlaps && (intersects(body.body, old) || qAbs(body.body.bottom() - old.top()) < 0.5))
+            if (overlaps && (intersects(body.body, old)
+                             || qAbs(body.body.bottom() - old.top()) < 0.5
+                             || qAbs(body.body.top() - old.bottom()) < 0.5))
                 return true;
         }
     }
@@ -246,10 +271,12 @@ bool WorldSimulation::inkTargetBlocked() const
 
 void WorldSimulation::settleInkRelease(StepEvents &events)
 {
-    if (!m_level.inkPuzzle || (m_ink.stamped && m_level.inkPuzzle->alternateTarget.isEmpty()))
+    if (!m_level.inkPuzzle)
         return;
     const auto &spec = *m_level.inkPuzzle;
-    const QRectF lens = window(Sheet::Lens);
+    if (m_ink.stamped && !spec.canReprint())
+        return;
+    const QRectF lens = window(spec.traceSheet);
     if (lens.isEmpty())
         return;
     if (m_ink.hasCarry && inkTargetAligned()) {

@@ -4,11 +4,13 @@
 #include <QRectF>
 #include <array>
 
-enum class Sheet { West, East, North, Hub, Lens };
-inline constexpr std::array sheets{Sheet::West, Sheet::East, Sheet::North, Sheet::Hub, Sheet::Lens};
+enum class Sheet { West, East, North, Hub, Lens, Trace };
+inline constexpr std::array sheets{Sheet::West, Sheet::East, Sheet::North, Sheet::Hub, Sheet::Lens, Sheet::Trace};
 inline constexpr std::array playableSheets{Sheet::West, Sheet::East, Sheet::North, Sheet::Hub};
 constexpr int sheetIndex(Sheet sheet) { return static_cast<int>(sheet); }
 constexpr bool isLens(Sheet sheet) { return sheet == Sheet::Lens; }
+constexpr bool isTrace(Sheet sheet) { return sheet == Sheet::Trace; }
+constexpr bool isOverlay(Sheet sheet) { return sheet == Sheet::Lens || sheet == Sheet::Trace; }
 
 constexpr qreal stepSeconds = 1.0 / 60.0;
 constexpr qreal playerSize = 28;

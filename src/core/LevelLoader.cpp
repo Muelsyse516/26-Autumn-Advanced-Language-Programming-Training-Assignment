@@ -11,7 +11,7 @@
 #include <cmath>
 
 namespace {
-constexpr std::array paperNames{"west", "east", "north", "hub", "lens"};
+constexpr std::array paperNames{"west", "east", "north", "hub", "lens", "trace"};
 
 bool supportedLabel(QStringView label, const QString &path, int chapter, const char *field)
 {
@@ -175,7 +175,7 @@ QList<LevelData> parse(const QByteArray &json, const QString &path)
                 continue;
             if (!readPaper(object[key].toObject(), level.papers[index]))
                 return {};
-            if (!isLens(sheet)
+            if (!isOverlay(sheet)
                 && !readPage(object["pages"].toObject()[key].toObject(), level.pages[index],
                              QRectF(QPointF(), level.paper(sheet).maximum), path, level.number))
                 return {};
@@ -330,60 +330,76 @@ LevelData createInkPrototypeLevel()
 
 LevelData createBorrowStepLevel()
 {
-    auto level = createInkPrototypeLevel();
+    LevelData level;
     level.number = 105;
     level.title = QStringLiteral("纸隙浮桥 · Span");
-    level.lensAntiGravity = false;
+    level.lensAntiGravity = true;
     level.horizontalPaperTravel = false;
     level.westLiftLatch.clear();
     level.goalStyle = GoalStyle::BridgeCorner;
 
-    const QRectF templateRect(182, 34, 140, 18);
-    const QRectF lowBridgeRect(272, 324, 140, 18);
-    const QRectF highBridgeRect(228, 192, 140, 18);
+    // Template bar lives at the top of horizontally-croppable East (full 220px -> cropped 72px).
+    // Stamping full length bridges the 220px pit on top (sealing the shaft);
+    // cropping East's right edge down to minWidth=84 produces a 72px short board that
+    // right-aligns beneath the 72px ceiling spikes while opening the 78px vertical shaft.
+    const QRectF templateRect(12, 16, 220, 18);
+    const QRectF slotRect(112, 210, 220, 18);
 
     level.papers[sheetIndex(Sheet::West)] = {
-        QSize(412, 368), QSize(412, 368), QSize(412, 368), {}, Qt::RightEdge
+        QSize(420, 360), QSize(420, 360), QSize(420, 360), {}, Qt::RightEdge, true, {}
     };
     level.papers[sheetIndex(Sheet::East)] = {
-        QSize(224, 288), QSize(224, 120), QSize(224, 288), Qt::BottomEdge, Qt::LeftEdge
+        QSize(244, 240), QSize(84, 240), QSize(244, 240), Qt::RightEdge, Qt::LeftEdge, false, {}
     };
     level.papers[sheetIndex(Sheet::Lens)] = {
-        QSize(176, 76), QSize(176, 76), QSize(176, 76), {}, {}
+        QSize(120, 360), QSize(88, 360), QSize(264, 360), Qt::LeftEdge | Qt::RightEdge, {}, false, {}
+    };
+    level.papers[sheetIndex(Sheet::Trace)] = {
+        QSize(244, 52), QSize(244, 52), QSize(244, 52), {}, {}, false, {}
     };
 
     auto &west = level.pages[sheetIndex(Sheet::West)];
     west.platforms = {
-        QRectF(0, 324, 272, 44),     // Low start floor (player + crate)
-        QRectF(236, 256, 176, 18),   // Lower tunnel roof (blocks jumping over low pit without stamp)
-        QRectF(394, 210, 18, 46),    // Middle seam divider between low and upper doorways
-        QRectF(368, 192, 44, 18),    // Upper seam threshold inside Gate A
-        QRectF(394, 0, 18, 126),     // Top seam header above Gate A
-        QRectF(0, 192, 144, 18),     // Upper-left goal ledge (Bridge Pattern Paper Corner)
-        templateRect                 // Single solid ink template bar
+        QRectF(0, 104, 148, 62),     // Upper-left overhang & low start-tunnel ceiling (blocks jumping across open shaft)
+        QRectF(0, 210, 112, 18),     // Mid-left start slab (flat underside y=228 aligns with bridge underside)
+        QRectF(0, 338, 112, 22),     // Lower-left safe turnaround alcove floor (zero-reset recovery from Long underside)
+        QRectF(260, 134, 160, 18),   // Upper-right ceiling beam (open upper cavity y=0..134 above it)
+        QRectF(404, 0, 16, 164),     // Upper-right seam wall sealing cavity above Doorway R1 (y=164..210)
+        QRectF(332, 210, 88, 18),    // Mid-right landing & Doorway R1 threshold
+        QRectF(404, 228, 16, 26),    // Seam divider & anti-exit lintel above Doorway R2 (y=254..298)
+        QRectF(376, 298, 44, 24),    // Lower-right Doorway R2 step (player hops 24px back; crate cannot climb right)
+        QRectF(332, 322, 88, 38)     // Lower-right crate pocket foundation (x=332..376 pocket, y=322)
     };
     west.spikes = {
-        {{272, 346, 140, 22}, false}, // Lower pit spikes (bridged by low stamp)
-        {{236, 238, 158, 18}, false}  // Tunnel roof spikes (prevents crate-jump or seam shortcut on roof)
+        {{112, 338, 220, 22}, false}, // Floor spikes spanning the chasm
+        {{260, 152, 72, 20}, true}    // Ceiling spikes directly above right-aligned short stamp (x=260..332)
     };
-    west.crates = {QPointF(156, 292)};
-    west.buttons.clear();
-    west.gates = {{QStringLiteral("A"), QRectF(394, 126, 18, 66)}};
-    west.flag = QPointF(54, 192);
+    west.crates = {QPointF(338, 290)}; // Strictly right of slot (x=332) so re-stamping works cleanly when parked
+    west.buttons = {{QStringLiteral("A"), QRectF(44, 0, 48, 8), false}}; // Ceiling button held by Lens-pinned crate
+    west.gates.clear();
+    west.flag.reset();
 
     auto &east = level.pages[sheetIndex(Sheet::East)];
     east.platforms = {
-        QRectF(0, 0, 18, 130),       // Upper-left seam wall (seals left edge when cropped up to y=120)
-        QRectF(104, 120, 120, 168)   // Solid right block & Button A deck (left shaft x=18..104 lifts crate+player)
+        QRectF(0, 0, 8, 148),        // Upper-left seam wall sealing template tray & doorway header
+        QRectF(8, 48, 236, 16),      // Divider floor below template showcase tray
+        templateRect,                // Croppable solid ink template bar (220px full -> 72px at minWidth=84)
+        QRectF(0, 216, 244, 24),     // Main floor aligned with left doorway (y=148..216)
+        QRectF(116, 64, 18, 88)      // Gate A header wall
     };
-    east.spikes = {{{0, 264, 104, 24}, false}};
+    east.spikes.clear();
     east.crates.clear();
-    east.buttons = {{QStringLiteral("A"), QRectF(172, 112, 44, 8), false}};
-    east.gates.clear();
-    east.flag.reset();
+    east.buttons.clear();
+    east.gates = {{QStringLiteral("A"), QRectF(116, 152, 18, 64)}};
+    east.flag = QPointF(192, 216);
 
-    level.spawn = QPointF(40, 296);
-    level.inkPuzzle = InkPuzzleSpec{Sheet::West, templateRect, Sheet::West, lowBridgeRect, 18.0, highBridgeRect};
+    level.spawn = QPointF(30, 182);
+    level.inkPuzzle = InkPuzzleSpec{
+        Sheet::East, templateRect,
+        Sheet::West, slotRect,
+        22.0, {},
+        Sheet::Trace, true, 64.0, true, 72.0
+    };
     return level;
 }
 
@@ -655,11 +671,30 @@ LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
     const auto north = level.paper(Sheet::North).initial;
     const auto hub = level.paper(Sheet::Hub).initial;
     const auto lens = level.paper(Sheet::Lens).initial;
+    const auto trace = level.paper(Sheet::Trace).initial;
     LevelLayout layout;
     const auto place = [&](Sheet sheet, const QSize &size, int x, int y) {
         if (!size.isEmpty())
             layout[sheetIndex(sheet)] = {QPointF(x, y), QRectF(QPointF(), size)};
     };
+    if (level.inkPuzzle && !trace.isEmpty()) {
+        const int colGap = 16;
+        const int rowGap = 14;
+        const int totalW = west.width() + colGap + qMax(east.width(), trace.width()) + colGap + lens.width();
+        const int x0 = qMax(8, (workArea.width() - totalW) / 2);
+        const int westY = qMax(12, (workArea.height() - west.height()) / 2);
+        const int midX = x0 + west.width() + colGap;
+        const int midH = trace.height() + rowGap + east.height();
+        const int traceY = qMax(12, (workArea.height() - midH) / 2);
+        const int eastY = traceY + trace.height() + rowGap;
+        const int lensX = qMin(workArea.width() - lens.width() - 8, midX + qMax(east.width(), trace.width()) + colGap);
+        const int lensY = qMax(12, (workArea.height() - lens.height()) / 2);
+        place(Sheet::West, west, x0, westY);
+        place(Sheet::Trace, trace, midX, traceY);
+        place(Sheet::East, east, midX, eastY);
+        place(Sheet::Lens, lens, lensX, lensY);
+        return layout;
+    }
     if (level.verso && level.linkage) {
         if (workArea.width() >= 1136) {
             const int totalPaperW = west.width() + east.width() + hub.width() + north.width();
