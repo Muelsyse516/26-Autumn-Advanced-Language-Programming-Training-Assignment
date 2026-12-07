@@ -517,7 +517,7 @@ void drawTutorialHints(QPainter &p, Sheet sheet, const QRectF &content,
 
 bool isInkTutorial(const LevelData &level)
 {
-    return level.inkPuzzle.has_value() && !level.inkPuzzle->canReprint();
+    return level.inkPuzzle.has_value() && (level.isTutorial || level.number == 99);
 }
 
 int shownStageNumber(const LevelData &level)
@@ -540,8 +540,9 @@ bool playerOnOrAboveStamped(const WorldSimulation &world)
     if (!world.level().inkPuzzle || !world.ink().stamped)
         return false;
     const auto &spec = *world.level().inkPuzzle;
+    const Sheet owner = spec.freeStamp ? world.ink().stampedSheet : spec.targetSheet;
     const QRectF stampedWorld = world.ink().stampedLocalRect.translated(
-        world.paper(spec.targetSheet).worldOrigin);
+        world.paper(owner).worldOrigin);
     const auto &player = world.player();
     return player.body.bottom() <= stampedWorld.top() + 1.5
         && player.body.right() > stampedWorld.left() + 2.0
@@ -754,52 +755,80 @@ void drawStepBadge(QPainter &p, const QPointF &topLeft, QStringView mark, bool d
 void drawInkLensOverlay(QPainter &p, const QSizeF &size, const WorldSimulation &world)
 {
     p.save();
-    const Sheet traceSheet = world.level().inkPuzzle ? world.level().inkPuzzle->traceSheet : Sheet::Lens;
+    const auto *spec = world.level().inkPuzzle ? &*world.level().inkPuzzle : nullptr;
+    const Sheet traceSheet = spec ? spec->traceSheet : Sheet::Lens;
     const QColor frameAccent = isTrace(traceSheet) ? QColor(42, 128, 116, 175) : QColor(135, 92, 34, 155);
     const QRectF frame(8, 8, qMax(1.0, size.width() - 16), qMax(1.0, size.height() - 16));
     drawCornerBrackets(p, frame, 10.0, frameAccent, 1.35);
 
     const auto &ink = world.ink();
     const qreal time = world.time();
-    const bool canReprint = world.level().inkPuzzle && world.level().inkPuzzle->canReprint();
+    const bool canReprint = spec && spec->canReprint();
+    const bool freeMode = spec && spec->freeStamp;
     if (ink.hasCarry && (!ink.stamped || canReprint)) {
-        const QRectF carry = ink.carryLocalRect;
         const bool aligned = world.inkTargetAligned();
         const bool blocked = aligned && world.inkTargetBlocked();
+        const bool canRecapture = freeMode && !aligned && world.inkCanCapture();
+        const QList<QRectF> pieces = !ink.carryPieces.isEmpty()
+            ? ink.carryPieces
+            : (ink.carryLocalRect.isEmpty() ? QList<QRectF>{} : QList<QRectF>{ink.carryLocalRect});
         const QColor fill = blocked ? QColor(217, 75, 67, 56)
-            : (aligned ? QColor(47, 158, 143, 62) : QColor(41, 36, 31, 40));
+            : (aligned ? QColor(47, 158, 143, 62)
+                       : (canRecapture ? QColor(41, 36, 31, 22) : QColor(41, 36, 31, 40)));
         const QColor outline = blocked ? Pencil::red
-            : (aligned ? Pencil::mint : Pencil::graphite);
-        p.fillRect(carry, fill);
-        p.save();
-        p.setClipRect(carry, Qt::IntersectClip);
-        p.setPen(QPen(QColor(outline.red(), outline.green(), outline.blue(), 86), 0.75, Qt::SolidLine, Qt::RoundCap));
-        for (qreal x = carry.left() - carry.height(); x < carry.right() + 4; x += 6.5)
-            p.drawLine(QPointF(x, carry.bottom() + 1), QPointF(x + carry.height() + 2, carry.top() - 1));
-        p.restore();
-        Pencil::platformOutline(p, carry, time, 487, outline);
-        if (aligned)
-            drawCornerBrackets(p, carry.adjusted(-4, -4, 4, 4), 7.0, blocked ? Pencil::red : Pencil::mint, 1.6);
-        if (ink.captureFeedback > 0.01) {
+            : (aligned ? Pencil::mint
+                       : (canRecapture ? QColor(112, 92, 70, 125) : Pencil::graphite));
+        for (const QRectF &carry : pieces) {
+            p.fillRect(carry, fill);
+            p.save();
+            p.setClipRect(carry, Qt::IntersectClip);
+            p.setPen(QPen(QColor(outline.red(), outline.green(), outline.blue(), 86), 0.75, Qt::SolidLine, Qt::RoundCap));
+            for (qreal x = carry.left() - carry.height(); x < carry.right() + 4; x += 6.5)
+                p.drawLine(QPointF(x, carry.bottom() + 1), QPointF(x + carry.height() + 2, carry.top() - 1));
+            p.restore();
+            Pencil::platformOutline(p, carry, time, 487, outline);
+        }
+        if (aligned && !ink.carryLocalRect.isEmpty())
+            drawCornerBrackets(p, ink.carryLocalRect.adjusted(-4, -4, 4, 4), 7.0,
+                               blocked ? Pencil::red : Pencil::mint, 1.6);
+        if (canRecapture) {
+            const QPointF traceOrigin = world.window(traceSheet).topLeft();
+            QRectF previewBounds;
+            for (const QRectF &worldPiece : world.inkPreviewCaptureWorldRects()) {
+                const QRectF localPiece = worldPiece.translated(-traceOrigin);
+                p.fillRect(localPiece, QColor(232, 168, 56, 48));
+                previewBounds = previewBounds.united(localPiece);
+            }
+            if (!previewBounds.isEmpty())
+                drawCornerBrackets(p, previewBounds.adjusted(-4, -4, 4, 4), 7.5, Pencil::amber.darker(115), 1.8);
+        }
+        if (ink.captureFeedback > 0.01 && !ink.carryLocalRect.isEmpty()) {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(QColor(232, 168, 56, qRound(185 * ink.captureFeedback)), 2.2));
-            p.drawRect(carry.adjusted(-3, -3, 3, 3));
+            p.drawRect(ink.carryLocalRect.adjusted(-3, -3, 3, 3));
         }
-        if (ink.rejectFeedback > 0.01) {
+        if (ink.rejectFeedback > 0.01 && !ink.carryLocalRect.isEmpty()) {
             const QColor rej = ink.lastAction == InkAction::BlockedByBody ? Pencil::red : Pencil::amber.darker(130);
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(QColor(rej.red(), rej.green(), rej.blue(), qRound(175 * ink.rejectFeedback)), 1.9, Qt::DashLine));
-            p.drawRect(carry.adjusted(-3, -3, 3, 3));
+            p.drawRect(ink.carryLocalRect.adjusted(-3, -3, 3, 3));
         }
     } else if (!ink.stamped || canReprint) {
         if (world.inkCanCapture()) {
-            const QRectF localTmpl = world.inkTemplateWorldRect().translated(-world.window(traceSheet).topLeft());
-            p.fillRect(localTmpl, QColor(47, 158, 143, 46));
-            drawCornerBrackets(p, localTmpl.adjusted(-4, -4, 4, 4), 8.0, Pencil::mint, 1.8);
+            const QPointF traceOrigin = world.window(traceSheet).topLeft();
+            QRectF previewBounds;
+            for (const QRectF &worldPiece : world.inkPreviewCaptureWorldRects()) {
+                const QRectF localPiece = worldPiece.translated(-traceOrigin);
+                p.fillRect(localPiece, QColor(47, 158, 143, 46));
+                previewBounds = previewBounds.united(localPiece);
+            }
+            if (!previewBounds.isEmpty())
+                drawCornerBrackets(p, previewBounds.adjusted(-4, -4, 4, 4), 8.0, Pencil::mint, 1.8);
         } else if (!ink.stamped) {
             if (isInkTutorial(world.level()))
                 letter(p, QStringLiteral("描图窗"), 11.0, QRectF(14, 11, 56, 14),
-                       QColor(118, 82, 32, 192), Qt::AlignLeft | Qt::AlignVCenter);
+                       isTrace(traceSheet) ? QColor(36, 118, 108, 210) : QColor(118, 82, 32, 192),
+                       Qt::AlignLeft | Qt::AlignVCenter);
             const QRectF hint((size.width() - 46.0) * 0.5, (size.height() - 12.0) * 0.5, 46.0, 12.0);
             QPen dash(isTrace(traceSheet) ? QColor(42, 122, 112, 150) : QColor(118, 82, 32, 138),
                       1.35, Qt::DashLine, Qt::RoundCap);
@@ -1904,6 +1933,57 @@ void drawInkPageLayer(QPainter &p, Sheet sheet, const QRectF &content, const Wor
     const QPointF offset = world.paper(sheet).worldOrigin - content.topLeft();
     const QRectF visible(QPointF(), content.size());
     const qreal time = world.time();
+
+    if (spec.freeStamp) {
+        drawSeamRegistrationTicks(p, sheet, visible, offset, world, dirty);
+        drawFixedBindingMarks(p, sheet, visible, world, dirty);
+        if (ink.stamped && sheet == ink.stampedSheet) {
+            const QRectF bounds = ink.stampedLocalRect.translated(offset);
+            if (visible.intersects(bounds.adjusted(-16, -16, 16, 16))
+                && needsInk(p, dirty, bounds.adjusted(-20, -20, 20, 20))) {
+                p.save();
+                for (qsizetype i = 0; i < ink.stampedPieces.size(); ++i) {
+                    const QRectF rect = ink.stampedPieces[i].translated(offset);
+                    Pencil::platformSurface(p, rect, 487 + quint32(i) * 31, Pencil::graphite, false);
+                    Pencil::platformOutline(p, rect, time, 487 + quint32(i) * 31, Pencil::graphite);
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(QColor(47, 158, 143, 175));
+                    p.drawEllipse(rect.topLeft() + QPointF(3.5, 3.5), 1.5, 1.5);
+                    p.drawEllipse(rect.bottomRight() + QPointF(-3.5, -3.5), 1.5, 1.5);
+                }
+                if (ink.stampFeedback > 0.01) {
+                    for (const QRectF &piece : ink.stampedPieces)
+                        p.fillRect(piece.translated(offset).adjusted(-2, -2, 2, 2),
+                                   QColor(47, 158, 143, qRound(78 * ink.stampFeedback)));
+                    drawCornerBrackets(p, bounds.adjusted(-5, -5, 5, 5), 8.0,
+                                       QColor(47, 158, 143, qRound(225 * ink.stampFeedback)), 2.0);
+                }
+                p.restore();
+            }
+        }
+        if (ink.hasCarry && world.inkFreeTargetSheet() == sheet) {
+            const bool aligned = world.inkTargetAligned();
+            const bool blocked = aligned && world.inkTargetBlocked();
+            const qreal pulse = 0.65 + 0.35 * qSin(time * 6.5);
+            if (aligned) {
+                p.save();
+                const QColor border = blocked ? Pencil::red : Pencil::mint;
+                QPen ghostPen(border, 1.8, Qt::DashLine, Qt::RoundCap, Qt::RoundJoin);
+                ghostPen.setDashPattern({5.0, 4.0});
+                ghostPen.setDashOffset(-std::fmod(time * 22.0, 9.0));
+                for (const QRectF &worldPiece : world.inkCarryWorldRects()) {
+                    const QRectF localPiece = worldPiece.translated(-content.topLeft());
+                    p.fillRect(localPiece, blocked ? QColor(217, 75, 67, qRound(38 + 20 * pulse))
+                                                   : QColor(47, 158, 143, qRound(36 + 22 * pulse)));
+                    p.setPen(ghostPen);
+                    p.setBrush(Qt::NoBrush);
+                    p.drawRect(localPiece.adjusted(0.8, 0.8, -0.8, -0.8));
+                }
+                p.restore();
+            }
+        }
+        return;
+    }
 
     if (spec.cropTemplate) {
         drawSeamRegistrationTicks(p, sheet, visible, offset, world, dirty);
@@ -3030,8 +3110,18 @@ QRegion terrainInkDamage(const QTransform &transform, Sheet sheet, const QRectF 
     const QPointF origin = world.paper(sheet).worldOrigin;
     for (const auto &platform : page.platforms)
         dirty += outlineDamage(transform, platform.translated(origin - content.topLeft()), 14, 14);
-    if (world.level().inkPuzzle && world.ink().stamped && sheet == world.level().inkPuzzle->targetSheet)
-        dirty += outlineDamage(transform, world.ink().stampedLocalRect.translated(origin - content.topLeft()), 14, 14);
+    if (world.level().inkPuzzle && world.ink().stamped) {
+        const auto &spec = *world.level().inkPuzzle;
+        const Sheet owner = spec.freeStamp ? world.ink().stampedSheet : spec.targetSheet;
+        if (sheet == owner) {
+            if (!world.ink().stampedPieces.isEmpty()) {
+                for (const QRectF &piece : world.ink().stampedPieces)
+                    dirty += outlineDamage(transform, piece.translated(origin - content.topLeft()), 14, 14);
+            } else {
+                dirty += outlineDamage(transform, world.ink().stampedLocalRect.translated(origin - content.topLeft()), 14, 14);
+            }
+        }
+    }
     for (const auto &spike : page.spikes) {
         const auto clipped = visibleSpike(spike.rect.translated(origin), content);
         if (!clipped.isEmpty())
@@ -3154,6 +3244,42 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
     if (world.level().inkPuzzle) {
         const auto &spec = *world.level().inkPuzzle;
         const auto &ink = world.ink();
+        if (spec.freeStamp) {
+            if (ink.stamped && sheet == ink.stampedSheet) {
+                const QRectF stampedArea = ink.stampedLocalRect.translated(offset).adjusted(-18, -18, 18, 18);
+                const int stampedPose = 1 | (qRound(ink.stampedLocalRect.x()) << 1)
+                    | (qRound(ink.stampedLocalRect.y()) << 11)
+                    | (qRound(ink.stampedLocalRect.width()) << 21)
+                    | (qRound(ink.stampFeedback * 16) << 26);
+                item(stampedArea, stampedPose);
+                if (ink.stampFeedback > 0.01)
+                    add(stampedArea);
+            } else {
+                item(QRectF(), 0);
+            }
+            if (ink.hasCarry && world.inkFreeTargetSheet() == sheet && world.inkTargetAligned()) {
+                const QRectF ghostArea = world.inkCarryWorldRect().translated(-origin).adjusted(-16, -16, 16, 16);
+                add(ghostArea);
+            }
+            if (sheet == Sheet::West) {
+                const bool bridgeCorner = world.level().goalStyle == GoalStyle::BridgeCorner;
+                const qreal w = qMin(bridgeCorner ? 260.0 : 312.0, qMax(140.0, local.width() - 28.0));
+                const QRectF card((local.width() - w) * 0.5, 38.0, w, bridgeCorner ? 72.0 : 94.0);
+                item(world.completed() ? card.adjusted(-8, -8, 8, 8) : QRectF(), world.completed() ? 1 : 0);
+                if (isInkTutorial(world.level())) {
+                    const qreal pw = qMin(312.0, qMax(148.0, local.width() - 28.0));
+                    const QRectF prompt((local.width() - pw) * 0.5, 36.0, pw, 26.0);
+                    const bool aligned = world.inkTargetAligned();
+                    const bool blocked = aligned && world.inkTargetBlocked();
+                    const int promptPose = (ink.hasCarry ? 1 : 0) | (ink.stamped ? 2 : 0)
+                        | (world.inkCanCapture() ? 4 : 0) | (aligned ? 8 : 0) | (blocked ? 16 : 0)
+                        | (world.completed() ? 64 : 0) | (vfx.bannerAlpha() > 0.01 ? 128 : 0);
+                    item(world.completed() ? QRectF() : prompt.adjusted(-6, -6, 6, 6), promptPose);
+                    if (!world.completed() && vfx.bannerAlpha() > 0.01)
+                        add(prompt.adjusted(-6, -6, 6, 6));
+                }
+            }
+        } else {
         if (spec.alternateTarget.isEmpty() && sheet == spec.sourceSheet && sheet == spec.targetSheet) {
             const QRectF tmpl = spec.templateRect.translated(offset);
             const QRectF target = spec.targetRect.translated(offset);
@@ -3223,6 +3349,7 @@ QRegion SketchPainter::animatedPaper(const QTransform &toWidget, Sheet sheet, co
                 if (!world.completed() && vfx.bannerAlpha() > 0.01)
                     add(prompt.adjusted(-6, -6, 6, 6));
             }
+        }
         }
     }
     if (world.level().verso) {

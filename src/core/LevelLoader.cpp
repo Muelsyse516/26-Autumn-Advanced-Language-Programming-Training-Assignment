@@ -302,29 +302,41 @@ LevelData createInkPrototypeLevel()
     level.title = QStringLiteral("初印 · Trace");
     level.lensAntiGravity = false;
 
+    // 07 Tutorial: Teaches cross-window composite tracing (┗) + free stamping + laser blocking in ~15 seconds.
+    // Slide East flush against West to join West's vertical fin + East's horizontal bar into an ┗,
+    // capture both with Trace, and stamp freely in West so the left fin blocks the red laser while
+    // you walk cleanly underneath it, hop onto the laser-free horizontal step, and reach the Flag!
     level.papers[sheetIndex(Sheet::West)] = {
-        QSize(620, 380), QSize(260, 296), QSize(620, 380),
-        Qt::LeftEdge | Qt::RightEdge | Qt::TopEdge | Qt::BottomEdge,
-        Qt::Edges{}
+        QSize(440, 300), QSize(440, 300), QSize(440, 300), {}, {}, false, {}
     };
-    level.papers[sheetIndex(Sheet::Lens)] = {
-        QSize(156, 104), QSize(156, 104), QSize(156, 104),
-        Qt::Edges{},
-        Qt::Edges{}
+    level.papers[sheetIndex(Sheet::East)] = {
+        QSize(152, 200), QSize(152, 200), QSize(152, 200), {}, {}, false, {}
     };
-
-    const QRectF templateRect(96, 132, 92, 18);
-    const QRectF targetRect(348, 262, 92, 18);
+    level.papers[sheetIndex(Sheet::Trace)] = {
+        QSize(132, 96), QSize(132, 96), QSize(132, 96), {}, {}, false, {}
+    };
 
     auto &west = level.pages[sheetIndex(Sheet::West)];
     west.platforms = {
-        QRectF(0, 340, 620, 40),      // Ground floor
-        QRectF(440, 184, 180, 156),   // High cliff wall (156px climb: unreachable in one 91.85px jump)
-        templateRect                  // Single solid template platform
+        QRectF(0, 266, 296, 34),     // Clean start floor (walk under ┗, hop onto laser-free step, climb to cliff!)
+        QRectF(296, 156, 144, 144),  // High goal cliff (110px climb: unreachable in one 91.85px jump)
+        QRectF(422, 42, 18, 66)      // Vertical raw-material fin on West right edge (pairs with East's bar -> ┗)
     };
-    west.flag = QPointF(564, 184);
-    level.spawn = QPointF(56, 312);
-    level.inkPuzzle = InkPuzzleSpec{Sheet::West, templateRect, Sheet::West, targetRect, 18.0, {}};
+    west.lasers = {{QPointF(10, 136), QPointF(1, 0), true}}; // Lethal red laser across goal terrace
+    west.flag = QPointF(386, 156);
+
+    auto &east = level.pages[sheetIndex(Sheet::East)];
+    east.platforms = {
+        QRectF(0, 92, 96, 16)        // Horizontal raw-material bar on East left edge (pairs with West's fin -> ┗)
+    };
+
+    level.spawn = QPointF(38, 238);
+    level.inkPuzzle = InkPuzzleSpec{
+        Sheet::West, {},
+        Sheet::West, {},
+        18.0, {},
+        Sheet::Trace, false, 0.0, false, 0.0, true
+    };
     return level;
 }
 
@@ -338,67 +350,77 @@ LevelData createBorrowStepLevel()
     level.westLiftLatch.clear();
     level.goalStyle = GoalStyle::BridgeCorner;
 
-    // Template bar lives at the top of horizontally-croppable East (full 220px -> cropped 72px).
-    // Stamping full length bridges the 220px pit on top (sealing the shaft);
-    // cropping East's right edge down to minWidth=84 produces a 72px short board that
-    // right-aligns beneath the 72px ceiling spikes while opening the 78px vertical shaft.
-    const QRectF templateRect(12, 16, 220, 18);
-    const QRectF slotRect(112, 210, 220, 18);
-
+    // 07 Formal (A+B: Free Cross-Page Stamping + Cross-Window Composite Rubbing):
+    // Act 1: Trace a horizontal bar from West and stamp it INSIDE movable East (bridging East's dual-spike bay),
+    //        dock East to West's Left Doorway L1, ferry the Crate inside East across to West's Right Doorway R2,
+    //        and press Button A to open Gate A.
+    // Act 2: Ride East up to West's Upper-Right Doorway R1 (safely below Red Laser L1 at y=66).
+    // Act 3: Dock East's upper-left vertical pillar flush against West's upper-right horizontal ledge to compose
+    //        a rigid ┛ (umbrella-bridge + laser-shield fin) across the seam, stamp ┛ freely in the upper pit
+    //        (vertical fin blocks Laser L1; horizontal underside lets player glide inverted under the fin past
+    //        ceiling & floor spikes), then exit into the laser-free Goal chamber and collect Bridge Paper Corner!
     level.papers[sheetIndex(Sheet::West)] = {
-        QSize(420, 360), QSize(420, 360), QSize(420, 360), {}, Qt::RightEdge, true, {}
+        QSize(400, 360), QSize(400, 360), QSize(400, 360), {}, Qt::LeftEdge | Qt::RightEdge, false, {}
     };
     level.papers[sheetIndex(Sheet::East)] = {
-        QSize(244, 240), QSize(84, 240), QSize(244, 240), Qt::RightEdge, Qt::LeftEdge, false, {}
+        QSize(180, 240), QSize(180, 240), QSize(180, 240), {}, Qt::LeftEdge | Qt::RightEdge, false, {}
     };
     level.papers[sheetIndex(Sheet::Lens)] = {
-        QSize(120, 360), QSize(88, 360), QSize(264, 360), Qt::LeftEdge | Qt::RightEdge, {}, false, {}
+        QSize(108, 360), QSize(84, 360), QSize(240, 360), Qt::LeftEdge | Qt::RightEdge, {}, false, {}
     };
     level.papers[sheetIndex(Sheet::Trace)] = {
-        QSize(244, 52), QSize(244, 52), QSize(244, 52), {}, {}, false, {}
+        QSize(132, 96), QSize(132, 96), QSize(132, 96), {}, {}, false, {}
     };
 
     auto &west = level.pages[sheetIndex(Sheet::West)];
     west.platforms = {
-        QRectF(0, 104, 148, 62),     // Upper-left overhang & low start-tunnel ceiling (blocks jumping across open shaft)
-        QRectF(0, 210, 112, 18),     // Mid-left start slab (flat underside y=228 aligns with bridge underside)
-        QRectF(0, 338, 112, 22),     // Lower-left safe turnaround alcove floor (zero-reset recovery from Long underside)
-        QRectF(260, 134, 160, 18),   // Upper-right ceiling beam (open upper cavity y=0..134 above it)
-        QRectF(404, 0, 16, 164),     // Upper-right seam wall sealing cavity above Doorway R1 (y=164..210)
-        QRectF(332, 210, 88, 18),    // Mid-right landing & Doorway R1 threshold
-        QRectF(404, 228, 16, 26),    // Seam divider & anti-exit lintel above Doorway R2 (y=254..298)
-        QRectF(376, 298, 44, 24),    // Lower-right Doorway R2 step (player hops 24px back; crate cannot climb right)
-        QRectF(332, 322, 88, 38)     // Lower-right crate pocket foundation (x=332..376 pocket, y=322)
+        // Upper Hall (y=0..142)
+        QRectF(0, 0, 264, 14),       // Upper ceiling beam (keeps inverted travel below y=14 so Laser L1 y=36 cannot be skimmed)
+        QRectF(0, 14, 14, 46),       // Upper-left outer seal wall (prevents left-seam bypass into Goal)
+        QRectF(0, 60, 114, 82),      // Upper-left Goal terrace (y=60, cleanly below HUD badge and inside Laser L1 y=36 line)
+        QRectF(384, 0, 16, 78),      // Upper-right wall holding Laser L1 (y=36, clear of HUD pills) above Doorway R1 (y=78..142)
+        // Single clean 18px Mid Divider & Horizontal Raw-Material Bar (y=142..160)
+        QRectF(0, 142, 400, 18),     // Isolates Upper Hall from Lower Hall; clean right end pairs with East's pillar -> ┛
+        // Lower Hall (y=160..360)
+        QRectF(0, 160, 14, 78),      // Lower-left upper seal wall above start roof
+        QRectF(0, 238, 152, 18),     // Low start ceiling (leaves Left Doorway L1 y=256..320; blocks pit jump)
+        QRectF(0, 320, 124, 40),     // Lower-left start floor (Player + Crate)
+        QRectF(284, 320, 116, 40)    // Lower-right Button A chamber floor (clean air below y=160 beam for ┛ tracing)
     };
     west.spikes = {
-        {{112, 338, 220, 22}, false}, // Floor spikes spanning the chasm
-        {{260, 152, 72, 20}, true}    // Ceiling spikes directly above right-aligned short stamp (x=260..332)
+        {{172, 14, 92, 24}, true},    // Upper Ceiling Spikes (y=14..38; Laser L1 y=36 shoots inside -> flat bar cannot do both!)
+        {{114, 126, 162, 16}, false}, // Upper Floor Spikes on top of mid divider
+        {{124, 160, 160, 18}, true},  // Lower Ceiling Spikes (blocks anti-gravity crate bypass across lower pit)
+        {{124, 338, 160, 22}, false}  // Lower Floor Spikes (160px > Trace 132px width: forces East ferry!)
     };
-    west.crates = {QPointF(338, 290)}; // Strictly right of slot (x=332) so re-stamping works cleanly when parked
-    west.buttons = {{QStringLiteral("A"), QRectF(44, 0, 48, 8), false}}; // Ceiling button held by Lens-pinned crate
-    west.gates.clear();
-    west.flag.reset();
+    west.lasers = {
+        {QPointF(382, 36), QPointF(-1, 0), true} // Red Laser L1: clear of top-right HUD, cuts through spikes & Goal chamber
+    };
+    west.crates = {QPointF(36, 288)};
+    west.buttons = {{QStringLiteral("A"), QRectF(304, 312, 48, 8), false}};
+    west.gates = {{QStringLiteral("A"), QRectF(86, 14, 18, 46)}};
+    west.flag = QPointF(50, 60);
 
     auto &east = level.pages[sheetIndex(Sheet::East)];
     east.platforms = {
-        QRectF(0, 0, 8, 148),        // Upper-left seam wall sealing template tray & doorway header
-        QRectF(8, 48, 236, 16),      // Divider floor below template showcase tray
-        templateRect,                // Croppable solid ink template bar (220px full -> 72px at minWidth=84)
-        QRectF(0, 216, 244, 24),     // Main floor aligned with left doorway (y=148..216)
-        QRectF(116, 64, 18, 88)      // Gate A header wall
+        QRectF(0, 6, 18, 64),        // Upper-left vertical raw-material pillar (64px tall; pairs with West's 18px beam -> ┛!)
+        QRectF(18, 96, 162, 16),     // Divider ceiling inside East (26px gap below pillar prevents accidental capture)
+        QRectF(0, 96, 14, 46),       // Left doorway header (leaves y=142..206 doorway)
+        QRectF(166, 112, 14, 30),    // Right doorway header (leaves y=142..206 doorway)
+        QRectF(0, 206, 26, 34),      // Left entry threshold (y=206; 128px gap fits 124px traced bar cleanly!)
+        QRectF(154, 206, 26, 34)     // Right entry threshold (y=206)
     };
-    east.spikes.clear();
-    east.crates.clear();
-    east.buttons.clear();
-    east.gates = {{QStringLiteral("A"), QRectF(116, 152, 18, 64)}};
-    east.flag = QPointF(192, 216);
+    east.spikes = {
+        {{26, 112, 128, 18}, true},  // East ceiling spikes (blocks anti-gravity bypass of East ferry)
+        {{26, 226, 128, 14}, false}  // East floor spikes (bridged by stamping a horizontal ink bar inside East!)
+    };
 
-    level.spawn = QPointF(30, 182);
+    level.spawn = QPointF(80, 292);
     level.inkPuzzle = InkPuzzleSpec{
-        Sheet::East, templateRect,
-        Sheet::West, slotRect,
-        22.0, {},
-        Sheet::Trace, true, 64.0, true, 72.0
+        Sheet::West, {},
+        Sheet::West, {},
+        18.0, {},
+        Sheet::Trace, false, 0.0, false, 0.0, true
     };
     return level;
 }
@@ -678,20 +700,36 @@ LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
             layout[sheetIndex(sheet)] = {QPointF(x, y), QRectF(QPointF(), size)};
     };
     if (level.inkPuzzle && !trace.isEmpty()) {
-        const int colGap = 16;
-        const int rowGap = 14;
-        const int totalW = west.width() + colGap + qMax(east.width(), trace.width()) + colGap + lens.width();
-        const int x0 = qMax(8, (workArea.width() - totalW) / 2);
+        const int colGap = 18;
+        const int rowGap = 16;
+        if (lens.isEmpty()) {
+            // 07 Tutorial layout: West + East (close for L composition) + Trace on right.
+            const int totalW = west.width() + colGap + east.width() + colGap + trace.width();
+            const int x0 = qMax(12, (workArea.width() - totalW) / 2);
+            const int westY = qMax(12, (workArea.height() - west.height()) / 2);
+            const int eastX = x0 + west.width() + colGap;
+            const int traceX = qMin(workArea.width() - trace.width() - 8, eastX + east.width() + colGap);
+            const int traceY = qMax(12, (workArea.height() - trace.height()) / 2);
+            place(Sheet::West, west, x0, westY);
+            place(Sheet::East, east, eastX, westY);
+            place(Sheet::Trace, trace, traceX, traceY);
+            return layout;
+        }
+        const int midW = qMax(east.width(), trace.width());
+        const int totalW = west.width() + colGap + midW + colGap + lens.width();
+        const int x0 = qMax(12, (workArea.width() - totalW) / 2);
         const int westY = qMax(12, (workArea.height() - west.height()) / 2);
         const int midX = x0 + west.width() + colGap;
         const int midH = trace.height() + rowGap + east.height();
         const int traceY = qMax(12, (workArea.height() - midH) / 2);
         const int eastY = traceY + trace.height() + rowGap;
-        const int lensX = qMin(workArea.width() - lens.width() - 8, midX + qMax(east.width(), trace.width()) + colGap);
+        const int traceX = midX + (midW - trace.width()) / 2;
+        const int eastX = midX + (midW - east.width()) / 2;
+        const int lensX = qMin(workArea.width() - lens.width() - 12, midX + midW + colGap);
         const int lensY = qMax(12, (workArea.height() - lens.height()) / 2);
         place(Sheet::West, west, x0, westY);
-        place(Sheet::Trace, trace, midX, traceY);
-        place(Sheet::East, east, midX, eastY);
+        place(Sheet::Trace, trace, traceX, traceY);
+        place(Sheet::East, east, eastX, eastY);
         place(Sheet::Lens, lens, lensX, lensY);
         return layout;
     }

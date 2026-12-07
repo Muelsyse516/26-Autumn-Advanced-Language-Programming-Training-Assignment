@@ -157,11 +157,171 @@ void WorldSimulation::start(const LevelData &level, const LevelLayout &layout)
     updateButtons(events);
 }
 
+QList<QRectF> WorldSimulation::inkPreviewCaptureWorldRects() const
+{
+    if (!m_level.inkPuzzle)
+        return {};
+    const auto &spec = *m_level.inkPuzzle;
+    const QRectF trace = window(spec.traceSheet);
+    if (trace.isEmpty())
+        return {};
+    if (!spec.freeStamp) {
+        const QRectF tmpl = inkTemplateWorldRect();
+        return tmpl.isEmpty() ? QList<QRectF>{} : QList<QRectF>{tmpl};
+    }
+    const QRectF frame = trace.adjusted(4.0, 4.0, -4.0, -4.0);
+    if (frame.isEmpty())
+        return {};
+    QList<QRectF> pieces;
+    for (Sheet sheet : playableSheets) {
+        const QRectF win = window(sheet);
+        if (win.isEmpty())
+            continue;
+        const QPointF origin = paper(sheet).worldOrigin;
+        for (const QRectF &plat : m_level.page(sheet).platforms) {
+            const QRectF clipped = plat.translated(origin).intersected(win).intersected(frame);
+            if (clipped.width() >= 6.0 && clipped.height() >= 6.0)
+                pieces.append(clipped);
+        }
+    }
+    return pieces;
+}
+
+QList<QRectF> WorldSimulation::inkCarryWorldRects() const
+{
+    if (!m_level.inkPuzzle || !m_ink.hasCarry)
+        return {};
+    const QRectF trace = window(m_level.inkPuzzle->traceSheet);
+    if (trace.isEmpty())
+        return {};
+    QList<QRectF> result;
+    if (!m_ink.carryPieces.isEmpty()) {
+        result.reserve(m_ink.carryPieces.size());
+        for (const QRectF &r : m_ink.carryPieces)
+            result.append(r.translated(trace.topLeft()));
+    } else if (!m_ink.carryLocalRect.isEmpty()) {
+        result.append(m_ink.carryLocalRect.translated(trace.topLeft()));
+    }
+    if (m_level.inkPuzzle->freeStamp && !result.isEmpty()) {
+        // Gentle 8px vertical flush-snap to nearby platform tops on the same page
+        // so players never get snagged by 2-3px floor lips when bridging for crates.
+        for (Sheet sheet : playableSheets) {
+            const QRectF win = window(sheet);
+            if (win.isEmpty())
+                continue;
+            bool allInside = true;
+            for (const QRectF &r : result) {
+                if (!inside(win, r)) {
+                    allInside = false;
+                    break;
+                }
+            }
+            if (!allInside)
+                continue;
+            const QPointF origin = paper(sheet).worldOrigin;
+            qreal bestDy = 0.0;
+            qreal bestDist = 8.01;
+            for (const QRectF &piece : result) {
+                if (piece.width() < piece.height())
+                    continue;
+                for (const QRectF &plat : m_level.page(sheet).platforms) {
+                    const QRectF pw = plat.translated(origin).intersected(win);
+                    if (pw.isEmpty())
+                        continue;
+                    const qreal dy = pw.top() - piece.top();
+                    if (qAbs(dy) < bestDist) {
+                        bool valid = true;
+                        for (const QRectF &cand : result) {
+                            const QRectF shifted = cand.translated(0.0, dy);
+                            if (!inside(win, shifted)) {
+                                valid = false;
+                                break;
+                            }
+                            for (const QRectF &otherPlat : m_level.page(sheet).platforms) {
+                                if (intersects(shifted, otherPlat.translated(origin).intersected(win))) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                            if (!valid)
+                                break;
+                            for (const Spike &sp : m_level.page(sheet).spikes) {
+                                if (intersects(shifted, visibleSpike(sp.rect.translated(origin), win))) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                            if (!valid)
+                                break;
+                        }
+                        if (valid) {
+                            bestDist = qAbs(dy);
+                            bestDy = dy;
+                        }
+                    }
+                }
+            }
+            if (qAbs(bestDy) > tolerance) {
+                for (QRectF &r : result)
+                    r.translate(0.0, bestDy);
+            }
+            break;
+        }
+    }
+    return result;
+}
+
+QList<QRectF> WorldSimulation::inkStampedWorldRects() const
+{
+    if (!m_level.inkPuzzle || !m_ink.stamped)
+        return {};
+    const Sheet sheet = m_level.inkPuzzle->freeStamp ? m_ink.stampedSheet : m_level.inkPuzzle->targetSheet;
+    const QPointF origin = paper(sheet).worldOrigin;
+    if (!m_ink.stampedPieces.isEmpty()) {
+        QList<QRectF> result;
+        result.reserve(m_ink.stampedPieces.size());
+        for (const QRectF &r : m_ink.stampedPieces)
+            result.append(r.translated(origin));
+        return result;
+    }
+    return m_ink.stampedLocalRect.isEmpty() ? QList<QRectF>{} : QList<QRectF>{m_ink.stampedLocalRect.translated(origin)};
+}
+
+std::optional<Sheet> WorldSimulation::inkFreeTargetSheet() const
+{
+    if (!m_level.inkPuzzle || !m_level.inkPuzzle->freeStamp || !m_ink.hasCarry)
+        return std::nullopt;
+    const auto carry = inkCarryWorldRects();
+    if (carry.isEmpty())
+        return std::nullopt;
+    for (Sheet sheet : playableSheets) {
+        const QRectF win = window(sheet);
+        if (win.isEmpty())
+            continue;
+        bool allInside = true;
+        for (const QRectF &r : carry) {
+            if (!inside(win, r)) {
+                allInside = false;
+                break;
+            }
+        }
+        if (allInside)
+            return sheet;
+    }
+    return std::nullopt;
+}
+
 QRectF WorldSimulation::inkTemplateWorldRect() const
 {
     if (!m_level.inkPuzzle)
         return {};
     const auto &spec = *m_level.inkPuzzle;
+    if (spec.freeStamp) {
+        QRectF bounds;
+        for (const QRectF &r : inkPreviewCaptureWorldRects())
+            bounds = bounds.united(r);
+        return bounds;
+    }
     const QRectF raw = spec.templateRect.translated(paper(spec.sourceSheet).worldOrigin);
     if (!spec.cropTemplate)
         return raw;
@@ -173,6 +333,13 @@ QRectF WorldSimulation::inkTargetWorldRect() const
     if (!m_level.inkPuzzle)
         return {};
     const auto &spec = *m_level.inkPuzzle;
+    if (spec.freeStamp) {
+        if (m_ink.hasCarry)
+            return inkCarryWorldRect();
+        if (m_ink.stamped)
+            return m_ink.stampedLocalRect.translated(paper(m_ink.stampedSheet).worldOrigin);
+        return {};
+    }
     const auto origin = paper(spec.targetSheet).worldOrigin;
     if (spec.cropTemplate) {
         if (m_ink.hasCarry) {
@@ -201,6 +368,12 @@ QRectF WorldSimulation::inkCarryWorldRect() const
 {
     if (!m_level.inkPuzzle || !m_ink.hasCarry)
         return {};
+    if (m_level.inkPuzzle->freeStamp) {
+        QRectF bounds;
+        for (const QRectF &r : inkCarryWorldRects())
+            bounds = bounds.united(r);
+        return bounds;
+    }
     const QRectF lens = window(m_level.inkPuzzle->traceSheet);
     return lens.isEmpty() ? QRectF() : m_ink.carryLocalRect.translated(lens.topLeft());
 }
@@ -215,6 +388,13 @@ bool WorldSimulation::inkCanCapture() const
     const QRectF lens = window(spec.traceSheet);
     if (lens.isEmpty())
         return false;
+    if (spec.freeStamp) {
+        const auto pieces = inkPreviewCaptureWorldRects();
+        qreal area = 0.0;
+        for (const QRectF &r : pieces)
+            area += r.width() * r.height();
+        return !pieces.isEmpty() && area >= 200.0;
+    }
     const QRectF tmpl = inkTemplateWorldRect();
     if (tmpl.isEmpty())
         return false;
@@ -232,6 +412,47 @@ bool WorldSimulation::inkTargetAligned() const
     if (!m_level.inkPuzzle || !m_ink.hasCarry)
         return false;
     const auto &spec = *m_level.inkPuzzle;
+    if (spec.freeStamp) {
+        const auto sheet = inkFreeTargetSheet();
+        if (!sheet)
+            return false;
+        const QRectF win = window(*sheet);
+        const QPointF origin = paper(*sheet).worldOrigin;
+        const auto &page = m_level.page(*sheet);
+        const auto pieces = inkCarryWorldRects();
+        for (const QRectF &piece : pieces) {
+            for (const QRectF &plat : page.platforms) {
+                if (intersects(piece, plat.translated(origin).intersected(win)))
+                    return false;
+            }
+            for (const Spike &sp : page.spikes) {
+                if (intersects(piece, visibleSpike(sp.rect.translated(origin), win)))
+                    return false;
+            }
+            for (const Gate &gate : page.gates) {
+                if (intersects(piece, gate.rect.translated(origin).intersected(win)))
+                    return false;
+            }
+            for (const Button &btn : page.buttons) {
+                if (intersects(piece, btn.rect.translated(origin).intersected(win)))
+                    return false;
+            }
+            for (const LaserEmitter &em : page.lasers) {
+                if (intersects(piece, em.nozzle().translated(origin).intersected(win)))
+                    return false;
+            }
+            for (const LaserReceiver &rec : page.receivers) {
+                if (intersects(piece, rec.rect.translated(origin).intersected(win)))
+                    return false;
+            }
+            if (page.flag) {
+                const QRectF flagBox(*page.flag + origin - QPointF(10, 28), QSizeF(20, 28));
+                if (intersects(piece, flagBox.intersected(win)))
+                    return false;
+            }
+        }
+        return true;
+    }
     const QRectF carry = inkCarryWorldRect();
     if (carry.isEmpty())
         return false;
@@ -249,6 +470,33 @@ bool WorldSimulation::inkTargetBlocked() const
     const auto &spec = *m_level.inkPuzzle;
     if (m_ink.stamped && !spec.canReprint())
         return false;
+    if (spec.freeStamp) {
+        const auto sheet = inkFreeTargetSheet();
+        if (!sheet)
+            return false;
+        const auto pieces = inkCarryWorldRects();
+        const QRectF win = window(*sheet);
+        for (const auto &body : m_bodies) {
+            if (occupies(body, *sheet)) {
+                for (const QRectF &piece : pieces) {
+                    if (intersects(body.body, piece.intersected(win)))
+                        return true;
+                }
+            }
+            if (m_ink.stamped && occupies(body, m_ink.stampedSheet)) {
+                const QPointF oldOrigin = paper(m_ink.stampedSheet).worldOrigin;
+                for (const QRectF &localOld : m_ink.stampedPieces) {
+                    const QRectF old = localOld.translated(oldOrigin);
+                    const bool overlapsX = body.body.right() > old.left() && body.body.left() < old.right();
+                    if (overlapsX && (intersects(body.body, old)
+                                      || qAbs(body.body.bottom() - old.top()) < 0.5
+                                      || qAbs(body.body.top() - old.bottom()) < 0.5))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
     const QRectF target = inkTargetWorldRect().intersected(window(spec.targetSheet));
     if (target.isEmpty())
         return false;
@@ -286,10 +534,36 @@ void WorldSimulation::settleInkRelease(StepEvents &events)
             events.inkAction = InkAction::BlockedByBody;
             return;
         }
+        if (spec.freeStamp) {
+            const Sheet destSheet = *inkFreeTargetSheet();
+            const QPointF origin = paper(destSheet).worldOrigin;
+            m_ink.stamped = true;
+            m_ink.stampedSheet = destSheet;
+            m_ink.stampedPieces.clear();
+            QRectF bounds;
+            for (const QRectF &worldRect : inkCarryWorldRects()) {
+                const QRectF local = worldRect.translated(-origin);
+                m_ink.stampedPieces.append(local);
+                bounds = bounds.united(local);
+            }
+            m_ink.stampedLocalRect = bounds;
+            m_ink.hasCarry = false;
+            m_ink.carryLocalRect = QRectF();
+            m_ink.carryPieces.clear();
+            m_ink.stampFeedback = 1.0;
+            m_ink.rejectFeedback = 0.0;
+            m_ink.lastAction = InkAction::Stamped;
+            events.inkAction = InkAction::Stamped;
+            updateButtons(events);
+            return;
+        }
         m_ink.stamped = true;
+        m_ink.stampedSheet = spec.targetSheet;
         m_ink.stampedLocalRect = inkTargetWorldRect().translated(-paper(spec.targetSheet).worldOrigin);
+        m_ink.stampedPieces = {m_ink.stampedLocalRect};
         m_ink.hasCarry = false;
         m_ink.carryLocalRect = QRectF();
+        m_ink.carryPieces.clear();
         m_ink.stampFeedback = 1.0;
         m_ink.rejectFeedback = 0.0;
         m_ink.lastAction = InkAction::Stamped;
@@ -298,7 +572,14 @@ void WorldSimulation::settleInkRelease(StepEvents &events)
     }
     if (inkCanCapture()) {
         m_ink.hasCarry = true;
-        m_ink.carryLocalRect = inkTemplateWorldRect().translated(-lens.topLeft());
+        m_ink.carryPieces.clear();
+        QRectF bounds;
+        for (const QRectF &worldRect : inkPreviewCaptureWorldRects()) {
+            const QRectF local = worldRect.translated(-lens.topLeft());
+            m_ink.carryPieces.append(local);
+            bounds = bounds.united(local);
+        }
+        m_ink.carryLocalRect = bounds;
         m_ink.captureFeedback = 1.0;
         m_ink.rejectFeedback = 0.0;
         m_ink.lastAction = InkAction::Captured;
@@ -533,8 +814,17 @@ QList<QRectF> WorldSimulation::obstacles(const BodyState &body, bool hazards) co
         } else {
             for (const auto &platform : page.platforms)
                 append(platform);
-            if (m_level.inkPuzzle && m_ink.stamped && sheet == m_level.inkPuzzle->targetSheet)
-                append(m_ink.stampedLocalRect);
+            if (m_level.inkPuzzle && m_ink.stamped) {
+                const Sheet ownerSheet = m_level.inkPuzzle->freeStamp ? m_ink.stampedSheet : m_level.inkPuzzle->targetSheet;
+                if (sheet == ownerSheet) {
+                    if (!m_ink.stampedPieces.isEmpty()) {
+                        for (const auto &piece : m_ink.stampedPieces)
+                            append(piece);
+                    } else {
+                        append(m_ink.stampedLocalRect);
+                    }
+                }
+            }
             for (const auto &gate : page.gates) {
                 if (!pressed(gate.buttonId))
                     append(gate.rect);
@@ -725,6 +1015,17 @@ QSet<QString> WorldSimulation::traceLasers(const QSet<QString> &openGates)
                 const QPointF offset = paper(sheet).worldOrigin;
                 for (const auto &platform : page.platforms)
                     block(platform.translated(offset).intersected(area));
+                if (m_level.inkPuzzle && m_ink.stamped) {
+                    const Sheet ownerSheet = m_level.inkPuzzle->freeStamp ? m_ink.stampedSheet : m_level.inkPuzzle->targetSheet;
+                    if (sheet == ownerSheet) {
+                        if (!m_ink.stampedPieces.isEmpty()) {
+                            for (const auto &piece : m_ink.stampedPieces)
+                                block(piece.translated(offset).intersected(area));
+                        } else {
+                            block(m_ink.stampedLocalRect.translated(offset).intersected(area));
+                        }
+                    }
+                }
                 for (const auto &gate : page.gates) {
                     if (!openGates.contains(gate.buttonId))
                         block(gate.rect.translated(offset).intersected(area));

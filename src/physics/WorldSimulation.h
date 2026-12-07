@@ -23,8 +23,11 @@ struct LaserSegment {
 struct InkState {
     bool hasCarry = false;
     QRectF carryLocalRect;
+    QList<QRectF> carryPieces;
     bool stamped = false;
+    Sheet stampedSheet = Sheet::West;
     QRectF stampedLocalRect;
+    QList<QRectF> stampedPieces;
     qreal captureFeedback = 0;
     qreal stampFeedback = 0;
     qreal rejectFeedback = 0;
@@ -89,6 +92,10 @@ public:
     QRectF inkTemplateWorldRect() const;
     QRectF inkTargetWorldRect() const;
     QRectF inkCarryWorldRect() const;
+    QList<QRectF> inkPreviewCaptureWorldRects() const;
+    QList<QRectF> inkCarryWorldRects() const;
+    QList<QRectF> inkStampedWorldRects() const;
+    std::optional<Sheet> inkFreeTargetSheet() const;
     bool inkCanCapture() const;
     bool inkTargetAligned() const;
     bool inkTargetBlocked() const;

@@ -81,8 +81,9 @@ struct InkPuzzleSpec {
     qreal minTemplateWidth = 0.0;
     bool alignRight = false;
     qreal shortGuideWidth = 0.0;
+    bool freeStamp = false;
 
-    bool canReprint() const { return !alternateTarget.isEmpty() || cropTemplate; }
+    bool canReprint() const { return !alternateTarget.isEmpty() || cropTemplate || freeStamp; }
 };
 
 struct VersoSpec {
