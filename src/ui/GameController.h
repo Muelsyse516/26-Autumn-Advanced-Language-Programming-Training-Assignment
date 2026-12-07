@@ -72,6 +72,7 @@ public:
     void requestQuit();
     void requestPaper(Sheet sheet, PaperState target, bool translation);
     void onPaperReleased(Sheet sheet);
+    void clearTraceCarry();
     StepEvents fixedStep();
 
     PaperWindow &window(Sheet sheet);

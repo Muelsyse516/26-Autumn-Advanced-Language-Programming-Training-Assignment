@@ -224,6 +224,11 @@ void PaperWindow::updateCursor(const QPointF &position)
 
 void PaperWindow::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::RightButton && isTrace(m_sheet)) {
+        m_controller.clearTraceCarry();
+        event->accept();
+        return;
+    }
     if (event->button() != Qt::LeftButton)
         return;
     raise();

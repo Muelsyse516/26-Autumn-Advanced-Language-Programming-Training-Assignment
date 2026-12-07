@@ -203,69 +203,139 @@ QList<QRectF> WorldSimulation::inkCarryWorldRects() const
         result.append(m_ink.carryLocalRect.translated(trace.topLeft()));
     }
     if (m_level.inkPuzzle->freeStamp && !result.isEmpty()) {
-        // Gentle 8px vertical flush-snap to nearby platform tops on the same page
-        // so players never get snagged by 2-3px floor lips when bridging for crates.
+        // Smart 2D slot-snap: gentle <=12px horizontal clearance nudge + <=10px vertical flush-snap
+        // to nearby platform tops/spikes so bridges seat cleanly into pits with zero pixel-hunting or jitter.
         for (Sheet sheet : playableSheets) {
             const QRectF win = window(sheet);
             if (win.isEmpty())
                 continue;
-            bool allInside = true;
-            for (const QRectF &r : result) {
-                if (!inside(win, r)) {
-                    allInside = false;
-                    break;
-                }
-            }
-            if (!allInside)
+            QRectF carryBounds;
+            for (const QRectF &r : result)
+                carryBounds = carryBounds.united(r);
+            if (!win.intersects(carryBounds))
                 continue;
             const QPointF origin = paper(sheet).worldOrigin;
-            qreal bestDy = 0.0;
-            qreal bestDist = 8.01;
+            const auto &page = m_level.page(sheet);
+            const auto isClear = [&](qreal dx, qreal dy) {
+                for (const QRectF &cand : result) {
+                    const QRectF shifted = cand.translated(dx, dy);
+                    if (!inside(win, shifted))
+                        return false;
+                    for (const QRectF &plat : page.platforms) {
+                        if (intersects(shifted, plat.translated(origin).intersected(win)))
+                            return false;
+                    }
+                    for (const Spike &sp : page.spikes) {
+                        if (intersects(shifted, visibleSpike(sp.rect.translated(origin), win)))
+                            return false;
+                    }
+                    for (const Gate &g : page.gates) {
+                        if (intersects(shifted, g.rect.translated(origin).intersected(win)))
+                            return false;
+                    }
+                    for (const Button &b : page.buttons) {
+                        if (intersects(shifted, b.rect.translated(origin).intersected(win)))
+                            return false;
+                    }
+                    for (const LaserEmitter &em : page.lasers) {
+                        if (intersects(shifted, visibleSpike(em.nozzle().translated(origin), win)))
+                            return false;
+                    }
+                    for (const LaserReceiver &rec : page.receivers) {
+                        if (intersects(shifted, visibleSpike(rec.rect.translated(origin), win)))
+                            return false;
+                    }
+                    if (page.flag) {
+                        const QRectF marker((*page.flag + origin) - QPointF(6, 28), QSizeF(16, 28));
+                        if (intersects(shifted, marker))
+                            return false;
+                    }
+                }
+                return true;
+            };
+
+            QList<qreal> dxCands{0.0};
+            QList<qreal> dyCands{0.0};
+            QList<qreal> flushDyCands;
+            const auto addUnique = [](QList<qreal> &list, qreal v, qreal limit) {
+                if (qAbs(v) > limit)
+                    return;
+                for (qreal existing : list) {
+                    if (qAbs(existing - v) < 0.25)
+                        return;
+                }
+                list.append(v);
+            };
             for (const QRectF &piece : result) {
-                if (piece.width() < piece.height())
-                    continue;
-                for (const QRectF &plat : m_level.page(sheet).platforms) {
+                for (const QRectF &plat : page.platforms) {
                     const QRectF pw = plat.translated(origin).intersected(win);
                     if (pw.isEmpty())
                         continue;
-                    const qreal dy = pw.top() - piece.top();
-                    if (qAbs(dy) < bestDist) {
-                        bool valid = true;
-                        for (const QRectF &cand : result) {
-                            const QRectF shifted = cand.translated(0.0, dy);
-                            if (!inside(win, shifted)) {
-                                valid = false;
-                                break;
-                            }
-                            for (const QRectF &otherPlat : m_level.page(sheet).platforms) {
-                                if (intersects(shifted, otherPlat.translated(origin).intersected(win))) {
-                                    valid = false;
-                                    break;
-                                }
-                            }
-                            if (!valid)
-                                break;
-                            for (const Spike &sp : m_level.page(sheet).spikes) {
-                                if (intersects(shifted, visibleSpike(sp.rect.translated(origin), win))) {
-                                    valid = false;
-                                    break;
-                                }
-                            }
-                            if (!valid)
-                                break;
+                    if (piece.width() >= piece.height()) {
+                        const qreal flushDy = pw.top() - piece.top();
+                        if (qAbs(flushDy) <= 10.0) {
+                            addUnique(dyCands, flushDy, 10.0);
+                            addUnique(flushDyCands, flushDy, 10.0);
                         }
-                        if (valid) {
-                            bestDist = qAbs(dy);
-                            bestDy = dy;
-                        }
+                    }
+                    if (overlap(piece.top() - 10.0, piece.bottom() + 10.0, pw.top(), pw.bottom())) {
+                        addUnique(dxCands, (pw.right() + 0.5) - piece.left(), 12.0);
+                        addUnique(dxCands, (pw.left() - 0.5) - piece.right(), 12.0);
+                    }
+                    if (overlap(piece.left() - 12.0, piece.right() + 12.0, pw.left(), pw.right())) {
+                        addUnique(dyCands, (pw.bottom() + 0.5) - piece.top(), 10.0);
+                        addUnique(dyCands, (pw.top() - 0.5) - piece.bottom(), 10.0);
+                    }
+                }
+                for (const Spike &sp : page.spikes) {
+                    const QRectF sw = visibleSpike(sp.rect.translated(origin), win);
+                    if (sw.isEmpty())
+                        continue;
+                    if (overlap(piece.left() - 12.0, piece.right() + 12.0, sw.left(), sw.right())) {
+                        addUnique(dyCands, (sw.top() - 0.5) - piece.bottom(), 10.0);
+                        addUnique(dyCands, (sw.bottom() + 0.5) - piece.top(), 10.0);
+                    }
+                    if (overlap(piece.top() - 10.0, piece.bottom() + 10.0, sw.top(), sw.bottom())) {
+                        addUnique(dxCands, (sw.right() + 0.5) - piece.left(), 12.0);
+                        addUnique(dxCands, (sw.left() - 0.5) - piece.right(), 12.0);
                     }
                 }
             }
-            if (qAbs(bestDy) > tolerance) {
-                for (QRectF &r : result)
-                    r.translate(0.0, bestDy);
+
+            bool found = false;
+            bool bestIsFlush = false;
+            qreal bestDx = 0.0;
+            qreal bestDy = 0.0;
+            qreal bestScore = 1e9;
+            for (qreal dx : dxCands) {
+                for (qreal dy : dyCands) {
+                    if (!isClear(dx, dy))
+                        continue;
+                    bool isFlush = false;
+                    for (qreal fdy : flushDyCands) {
+                        if (qAbs(dy - fdy) < 0.25) {
+                            isFlush = true;
+                            break;
+                        }
+                    }
+                    const qreal score = qAbs(dx) + qAbs(dy);
+                    if (!found || (isFlush && !bestIsFlush)
+                        || (isFlush == bestIsFlush && score < bestScore - 0.01)) {
+                        found = true;
+                        bestIsFlush = isFlush;
+                        bestDx = dx;
+                        bestDy = dy;
+                        bestScore = score;
+                    }
+                }
             }
-            break;
+            if (found) {
+                if (qAbs(bestDx) > tolerance || qAbs(bestDy) > tolerance) {
+                    for (QRectF &r : result)
+                        r.translate(bestDx, bestDy);
+                }
+                break;
+            }
         }
     }
     return result;
@@ -570,6 +640,14 @@ void WorldSimulation::settleInkRelease(StepEvents &events)
         events.inkAction = InkAction::Stamped;
         return;
     }
+    if (m_ink.hasCarry && spec.freeStamp) {
+        // In free-stamp mode, never accidentally overwrite carried ink with side-ledge terrain while trying to stamp!
+        // Players can either stamp into an open spot (which empties the frame) or right-click Trace to discard.
+        m_ink.rejectFeedback = 0.7;
+        m_ink.lastAction = InkAction::Misaligned;
+        events.inkAction = InkAction::Misaligned;
+        return;
+    }
     if (inkCanCapture()) {
         m_ink.hasCarry = true;
         m_ink.carryPieces.clear();
@@ -591,6 +669,18 @@ void WorldSimulation::settleInkRelease(StepEvents &events)
         m_ink.lastAction = InkAction::Misaligned;
         events.inkAction = InkAction::Misaligned;
     }
+}
+
+bool WorldSimulation::clearCarriedInk()
+{
+    if (!m_level.inkPuzzle || !m_ink.hasCarry)
+        return false;
+    m_ink.hasCarry = false;
+    m_ink.carryLocalRect = {};
+    m_ink.carryPieces.clear();
+    m_ink.rejectFeedback = 0.0;
+    m_ink.lastAction = InkAction::None;
+    return true;
 }
 
 bool WorldSimulation::versoLeafAligned() const

@@ -349,88 +349,103 @@ LevelData createBorrowStepLevel()
     level.westLiftLatch.clear();
     level.goalStyle = GoalStyle::BridgeCorner;
 
-    // 07 Formal V3 (5-window architectural synthesis — ZERO artificial raw-material blocks!):
-    //   - 3 natural rooms: West (Start Courtyard, right-crop), East (Laser Vault, top-crop), Hub (Upper Sanctuary).
-    //   - 2 tool overlays: resizable Trace (64x48..148x104) + Lens (anti-gravity).
-    // Act 1: Crop West's right edge & East's top edge to cut vertical doorway lasers; stretch Trace wide enough
-    //        to trace a horizontal bridge from West's natural ceiling and stamp it flush across East's 112px pit;
-    //        dock West->East and push the Crate across the bridge as a mobile shield against East's horizontal
-    //        laser L_B (y=166) onto Button A (opening Gate A in Hub).
-    // Act 2: Dock East's left doorway to Hub's right doorway and step into Hub's right entry ledge.
-    // Act 3: Join West's natural ceiling (y=0..16) with East's natural upper-left wall (x=0..16, y=26..104),
-    //        resize Trace to capture the cross-window rigid ┛, free-stamp ┛ in Hub (bar clears y=14..38
-    //        ceiling spikes while right fin stands clear of spikes to block y=34 Laser L_C), glide inverted
+    // 07 Formal V4 (5-window architectural synthesis — 4 distinct rubbing applications, ZERO artificial blocks!):
+    //   - 3 natural rooms: West (Courtyard + 2F Balcony, right-crop), East (Laser Vault, top-crop),
+    //                      Hub (Dual-Laser Upper Sanctuary).
+    //   - 2 tool overlays: resizable Trace (56x48..148x104) + Lens (anti-gravity).
+    // Act 1 (Rubbing #1 - Short Step): Trace a short segment of West's natural ceiling, stamp it mid-air in West
+    //        to climb the 100px 2F balcony (ceiling spikes block anti-gravity bypass) and push the Crate down to 1F!
+    // Act 2 (Rubbing #2 - Long Bridge): Crop West's right edge & East's top edge to cut vertical doorway lasers;
+    //        stretch Trace wide to trace a long ceiling bridge and stamp it cleanly into East's 132px spike pit
+    //        (2D slot-snap seats it flush with zero jitter!); push Crate across as a mobile shield against
+    //        Horizontal Laser L_B (y=174) onto Button A (opening Gate A in Hub).
+    // Act 3 (Rubbing #3 - Vertical Laser Shield): Resize Trace narrow & tall, trace West's natural left outer wall,
+    //        and stamp it in Hub to block Lower Laser L_C2 (y=140, shooting under the safe balcony across the low
+    //        entry doorway); dock East->Hub, walk safely into Hub, and hop onto the y=118 safe cantilevered balcony!
+    // Act 4 (Rubbing #4 - Cross-Window ┛): Join West's natural ceiling (y=0..16) with East's natural upper-left
+    //        doorway wall (x=0..16, y=26..112), resize Trace to capture the cross-window rigid ┛, free-stamp ┛ in
+    //        Hub (bar clears y=14..38 ceiling spikes while right fin blocks y=34 Upper Laser L_C1), glide inverted
     //        under ┛ via Lens, exit the 40px safe chimney through open Gate A, and collect Bridge Paper Corner!
     level.papers[sheetIndex(Sheet::West)] = {
-        QSize(320, 216), QSize(288, 216), QSize(320, 216), Qt::RightEdge, Qt::RightEdge, false, {}
+        QSize(312, 224), QSize(284, 224), QSize(312, 224), Qt::RightEdge, Qt::RightEdge, false, {}
     };
     level.papers[sheetIndex(Sheet::East)] = {
-        QSize(260, 216), QSize(260, 184), QSize(260, 216), Qt::TopEdge, Qt::LeftEdge, false, {}
+        QSize(260, 224), QSize(260, 192), QSize(260, 224), Qt::TopEdge, Qt::LeftEdge, false, {}
     };
     level.papers[sheetIndex(Sheet::Hub)] = {
-        QSize(312, 176), QSize(312, 176), QSize(312, 176), {}, Qt::RightEdge, false, {}
+        QSize(340, 184), QSize(340, 184), QSize(340, 184), {}, Qt::RightEdge, false, {}
     };
     level.papers[sheetIndex(Sheet::Trace)] = {
-        QSize(104, 76), QSize(64, 48), QSize(148, 104), Qt::RightEdge | Qt::BottomEdge, {}, false, {}
+        QSize(104, 76), QSize(56, 48), QSize(148, 104), Qt::RightEdge | Qt::BottomEdge, {}, false, {}
     };
     level.papers[sheetIndex(Sheet::Lens)] = {
         QSize(96, 220), QSize(72, 220), QSize(216, 220), Qt::RightEdge, {}, false, {}
     };
 
-    // Room A (West): Spacious start courtyard (168px ceiling clearance -> impossible to trap crate in corner!)
+    // Room A (West): Courtyard with 2F Crate Balcony (96px climb -> requires Rubbing #1 short step; 80px 2F headroom!)
     auto &west = level.pages[sheetIndex(Sheet::West)];
     west.platforms = {
-        QRectF(0, 0, 320, 16),       // Natural room ceiling (clean horizontal bridge source!)
-        QRectF(0, 16, 16, 168),      // Natural left outer wall
-        QRectF(304, 16, 16, 88),     // Upper-right doorway lintel (leaves y=104..184 right exit)
-        QRectF(0, 184, 320, 32)      // Solid courtyard floor
+        QRectF(0, 0, 312, 16),       // Natural room ceiling (source for Rubbing #1 short step, #2 long bridge, #4 ┛!)
+        QRectF(0, 16, 16, 176),      // Natural left outer wall (source for Rubbing #3 vertical laser shield!)
+        QRectF(16, 96, 120, 16),     // Natural 2F balcony holding Crate (96px above 1F floor -> unreachable in 1 jump)
+        QRectF(296, 16, 16, 96),     // Upper-right doorway lintel (leaves y=112..192 right exit)
+        QRectF(0, 192, 312, 32)      // Solid 1F courtyard floor
+    };
+    west.spikes = {
+        {{136, 16, 112, 14}, true}   // Ceiling spikes (y=16..30: blocks Lens skip, safely clears jumps from y>=150 steps!)
     };
     west.lasers = {
-        {QPointF(300, 102), QPointF(0, 1), true} // Vertical doorway laser: crop West's right edge (320->290) to disable!
+        {QPointF(292, 110), QPointF(0, 1), true} // Vertical doorway laser: crop West's right edge (312->284) to disable!
     };
-    west.crates = {QPointF(160, 152)};
+    west.crates = {QPointF(84, 64)}; // On 2F balcony (68px clear space on left, 80px ceiling clearance -> zero corner trap!)
 
-    // Room B (East): Laser Vault & Button A (112px headroom under ceiling spikes; Crate shields player from L_B!)
+    // Room B (East): Laser Vault & Button A (120px headroom under ceiling spikes; Crate shields player from L_B!)
     auto &east = level.pages[sheetIndex(Sheet::East)];
     east.platforms = {
         QRectF(0, 0, 260, 16),       // Top roof holding vertical entrance laser L_B2 (crop top down to y=26 to disable!)
-        QRectF(0, 16, 16, 88),       // Upper-left doorway wall (remains 78px tall after top-crop -> pairs with West ceiling!)
-        QRectF(62, 42, 124, 14),     // Arch beam carrying ceiling spikes above pit (below max top-crop y=32)
-        QRectF(244, 16, 16, 72),     // Upper-right vault wall
-        QRectF(244, 148, 16, 36),    // Lower-right laser pedestal (36px tall; too short for Hub's ┛ laser)
-        QRectF(0, 184, 62, 32),      // Left entry floor
-        QRectF(186, 184, 74, 32)     // Right Button A floor (74px wide; too narrow for Hub's 84px ceiling spikes)
+        QRectF(0, 16, 16, 96),       // Upper-left doorway wall (remains 86px tall after top-crop -> pairs with West ceiling!)
+        QRectF(58, 42, 132, 14),     // Arch beam carrying ceiling spikes above pit (below max top-crop y=32)
+        QRectF(244, 16, 16, 76),     // Upper-right vault wall
+        QRectF(244, 156, 16, 36),    // Lower-right laser pedestal (36px tall; too short for Hub's ┛ laser)
+        QRectF(0, 192, 58, 32),      // Left entry floor (y=192)
+        QRectF(190, 192, 70, 32)     // Right Button A floor (70px wide; too narrow for Hub's 84px ceiling spikes)
     };
     east.spikes = {
-        {{62, 56, 124, 16}, true},   // Ceiling spikes over pit (blocks anti-gravity crate bypass; leaves 112px headroom)
-        {{62, 202, 124, 14}, false}  // 124px floor spike pit (2px clear under a 16px bridge flush at y=184..200!)
+        {{58, 56, 132, 16}, true},   // Ceiling spikes over pit (blocks anti-gravity crate bypass; leaves 120px headroom)
+        {{58, 210, 132, 14}, false}  // 132px floor spike pit (12px wider than 120px bridge -> effortless 2D slot-snap!)
     };
     east.lasers = {
-        {QPointF(46, 18), QPointF(0, 1), true},    // Entrance vertical laser (top-crop East to disable)
-        {QPointF(242, 166), QPointF(-1, 0), true}  // Mid-height horizontal laser (blocked by Crate while crossing bridge!)
+        {QPointF(44, 18), QPointF(0, 1), true},    // Entrance vertical laser (top-crop East to disable)
+        {QPointF(242, 174), QPointF(-1, 0), true}  // Mid-height horizontal laser (blocked by Crate while crossing bridge!)
     };
-    east.buttons = {{QStringLiteral("A"), QRectF(196, 176, 48, 8), false}};
+    east.buttons = {{QStringLiteral("A"), QRectF(196, 184, 46, 8), false}};
 
-    // Room C (Hub): Upper Sanctuary — Laser L_C shoots through Ceiling Spikes (y=14..38); 40px chimney rejects ┗!
+    // Room C (Hub): Dual-Laser Upper Sanctuary
+    //   - Lower Laser L_C2 (y=140) shoots under the y=118 cantilevered balcony across the 38px low entry doorway (y=118..156):
+    //     requires Rubbing #3 vertical laser shield to enter and hop onto the safe y=118 balcony!
+    //   - Upper Laser L_C1 (y=34) shoots through Ceiling Spikes (y=14..38); 40px chimney rejects ┗:
+    //     requires Rubbing #4 cross-window ┛ + Lens underside crossing!
     auto &hub = level.pages[sheetIndex(Sheet::Hub)];
     hub.platforms = {
-        QRectF(0, 0, 228, 14),       // Upper ceiling beam (keeps inverted travel below y=14 so Laser L_C y=34 cannot be skimmed)
+        QRectF(0, 0, 228, 14),       // Upper ceiling beam (keeps inverted travel below y=14 so Laser L_C1 y=34 cannot be skimmed)
         QRectF(0, 14, 14, 46),       // Left outer seal wall
-        QRectF(0, 60, 104, 116),     // Goal terrace (y=60, clear of top-left HUD, squarely inside Laser L_C y=34 line)
-        QRectF(296, 0, 16, 76),      // Upper-right laser mount wall (leaves y=76..148 right doorway)
-        QRectF(232, 148, 80, 28)     // Right entry ledge
+        QRectF(0, 60, 104, 124),     // Goal terrace (y=60, clear of top-left HUD, squarely inside Laser L_C1 y=34 line)
+        QRectF(248, 118, 44, 14),    // Safe cantilevered balcony (above y=140 Laser L_C2, lets L_C2 shoot under into doorway!)
+        QRectF(292, 156, 48, 28),    // Right entry floor (y=156, aligns with East y=192)
+        QRectF(324, 0, 16, 118)      // Upper-right laser wall + low doorway lintel (38px doorway y=118..156 blocks L_C2 jump!)
     };
     hub.spikes = {
         {{144, 14, 84, 24}, true},   // Upper ceiling spikes (y=14..38; 40px safe chimney x=104..144 rejects ┗ left-fin!)
-        {{104, 158, 128, 18}, false} // Floor spikes across sanctuary pit
+        {{104, 166, 144, 18}, false} // Floor spikes across lower sanctuary pit
     };
     hub.lasers = {
-        {QPointF(294, 34), QPointF(-1, 0), true} // Horizontal laser through ceiling spikes & Goal chamber
+        {QPointF(322, 34), QPointF(-1, 0), true},  // Upper laser through ceiling spikes & Goal chamber
+        {QPointF(106, 140), QPointF(1, 0), true}   // Lower entry laser shooting under balcony across low doorway
     };
     hub.gates = {{QStringLiteral("A"), QRectF(80, 14, 18, 46)}};
     hub.flag = QPointF(48, 60);
 
-    level.spawn = QPointF(84, 156);
+    level.spawn = QPointF(246, 164);
     level.inkPuzzle = InkPuzzleSpec{
         Sheet::West, {},
         Sheet::Hub, {},
@@ -736,7 +751,7 @@ LevelLayout placeLevel(const LevelData &level, const QSize &workArea)
             const int mainColW = west.width() + 24 + east.width();
             const int totalW = mainColW + 32 + lens.width();
             const int x0 = qMax(14, (workArea.width() - totalW) / 2);
-            const int rowGap = qBound(14, (workArea.height() - hub.height() - west.height() - 24), 28);
+            const int rowGap = qBound(12, (workArea.height() - hub.height() - west.height() - 20), 28);
             const int totalH = hub.height() + rowGap + west.height();
             const int y0 = qMax(10, (workArea.height() - totalH) / 2);
             const int bottomY = y0 + hub.height() + rowGap;

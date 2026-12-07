@@ -764,20 +764,16 @@ void drawInkLensOverlay(QPainter &p, const QSizeF &size, const WorldSimulation &
     const auto &ink = world.ink();
     const qreal time = world.time();
     const bool canReprint = spec && spec->canReprint();
-    const bool freeMode = spec && spec->freeStamp;
     if (ink.hasCarry && (!ink.stamped || canReprint)) {
         const bool aligned = world.inkTargetAligned();
         const bool blocked = aligned && world.inkTargetBlocked();
-        const bool canRecapture = freeMode && !aligned && world.inkCanCapture();
         const QList<QRectF> pieces = !ink.carryPieces.isEmpty()
             ? ink.carryPieces
             : (ink.carryLocalRect.isEmpty() ? QList<QRectF>{} : QList<QRectF>{ink.carryLocalRect});
         const QColor fill = blocked ? QColor(217, 75, 67, 56)
-            : (aligned ? QColor(47, 158, 143, 62)
-                       : (canRecapture ? QColor(41, 36, 31, 22) : QColor(41, 36, 31, 40)));
+            : (aligned ? QColor(47, 158, 143, 62) : QColor(41, 36, 31, 40));
         const QColor outline = blocked ? Pencil::red
-            : (aligned ? Pencil::mint
-                       : (canRecapture ? QColor(112, 92, 70, 125) : Pencil::graphite));
+            : (aligned ? Pencil::mint : Pencil::graphite);
         for (const QRectF &carry : pieces) {
             p.fillRect(carry, fill);
             p.save();
@@ -791,17 +787,6 @@ void drawInkLensOverlay(QPainter &p, const QSizeF &size, const WorldSimulation &
         if (aligned && !ink.carryLocalRect.isEmpty())
             drawCornerBrackets(p, ink.carryLocalRect.adjusted(-4, -4, 4, 4), 7.0,
                                blocked ? Pencil::red : Pencil::mint, 1.6);
-        if (canRecapture) {
-            const QPointF traceOrigin = world.window(traceSheet).topLeft();
-            QRectF previewBounds;
-            for (const QRectF &worldPiece : world.inkPreviewCaptureWorldRects()) {
-                const QRectF localPiece = worldPiece.translated(-traceOrigin);
-                p.fillRect(localPiece, QColor(232, 168, 56, 48));
-                previewBounds = previewBounds.united(localPiece);
-            }
-            if (!previewBounds.isEmpty())
-                drawCornerBrackets(p, previewBounds.adjusted(-4, -4, 4, 4), 7.5, Pencil::amber.darker(115), 1.8);
-        }
         if (ink.captureFeedback > 0.01 && !ink.carryLocalRect.isEmpty()) {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(QColor(232, 168, 56, qRound(185 * ink.captureFeedback)), 2.2));

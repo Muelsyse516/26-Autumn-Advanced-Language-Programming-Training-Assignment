@@ -633,6 +633,16 @@ void GameController::onPaperReleased(Sheet sheet)
         m_pendingLensRelease = true;
 }
 
+void GameController::clearTraceCarry()
+{
+    if (m_screen == AppScreen::Playing && m_world.clearCarriedInk()) {
+        playUiClick();
+        for (Sheet sheet : sheets)
+            window(sheet).invalidatePage();
+        applyLayout(m_world.layout());
+    }
+}
+
 void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
 {
     if (autoRepeat || m_screen != AppScreen::Playing)

@@ -99,6 +99,7 @@ public:
     bool inkCanCapture() const;
     bool inkTargetAligned() const;
     bool inkTargetBlocked() const;
+    bool clearCarriedInk();
     const VersoState &verso() const { return m_verso; }
     bool versoLeafAligned() const;
     bool versoLeafOccupied() const;
