@@ -382,22 +382,22 @@ LevelData createBorrowStepLevel()
         QSize(96, 220), QSize(72, 220), QSize(216, 220), Qt::RightEdge, {}, false, {}
     };
 
-    // Room A (West): Courtyard with 2F Crate Balcony (96px climb -> requires Rubbing #1 short step; 80px 2F headroom!)
+    // Room A (West): Two-story cottage courtyard with 2F Crate Loft (96px climb -> requires Rubbing #1 short step!)
+    // Zero ceiling spikes: a natural loft doorway lintel (y=16..50) blocks Lens ceiling-skip while letting
+    // players jump straight up from ANY mid-height stamped step through the 46px loft doorway (y=50..96)!
     auto &west = level.pages[sheetIndex(Sheet::West)];
     west.platforms = {
         QRectF(0, 0, 312, 16),       // Natural room ceiling (source for Rubbing #1 short step, #2 long bridge, #4 ┛!)
         QRectF(0, 16, 16, 176),      // Natural left outer wall (source for Rubbing #3 vertical laser shield!)
-        QRectF(16, 96, 120, 16),     // Natural 2F balcony holding Crate (96px above 1F floor -> unreachable in 1 jump)
+        QRectF(144, 16, 16, 34),     // Natural 2F loft doorway lintel (y=16..50: blocks Lens skip, leaves 46px doorway!)
+        QRectF(16, 96, 144, 16),     // Natural 2F loft floor holding Crate (96px above 1F floor -> unreachable in 1 jump)
         QRectF(296, 16, 16, 96),     // Upper-right doorway lintel (leaves y=112..192 right exit)
         QRectF(0, 192, 312, 32)      // Solid 1F courtyard floor
-    };
-    west.spikes = {
-        {{136, 16, 112, 14}, true}   // Ceiling spikes (y=16..30: blocks Lens skip, safely clears jumps from y>=150 steps!)
     };
     west.lasers = {
         {QPointF(292, 110), QPointF(0, 1), true} // Vertical doorway laser: crop West's right edge (312->284) to disable!
     };
-    west.crates = {QPointF(84, 64)}; // On 2F balcony (68px clear space on left, 80px ceiling clearance -> zero corner trap!)
+    west.crates = {QPointF(80, 64)}; // Inside 2F loft (64px clear left, 32px full-headroom jump zone right of Crate!)
 
     // Room B (East): Laser Vault & Button A (120px headroom under ceiling spikes; Crate shields player from L_B!)
     auto &east = level.pages[sheetIndex(Sheet::East)];

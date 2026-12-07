@@ -2307,39 +2307,39 @@ int verifyBorrowStep(const QString &output)
             QApplication::sendEvent(&traceWin, &rpress);
             require(!world.ink().hasCarry, "Right-click on Trace did not discard carried ink");
         }
-        // Re-trace short step and stamp at x=176..244, y=154..170 in West (leaves clean drop shaft x=136..176 for Crate!)
+        // Re-trace short step and stamp at natural midpoint y=144 in West (zero ceiling spikes -> direct clean jump!)
         require(dragPaper(Sheet::Trace, QPointF(w0.x() + 180.0, w0.y() - 12.0)).inkAction == InkAction::Captured,
                 "Failed to re-trace short step for Rubbing #1");
         const QPointF stepOff = world.ink().carryLocalRect.topLeft();
-        require(dragPaper(Sheet::Trace, QPointF(w0.x() + 176.0 - stepOff.x(), w0.y() + 154.0 - stepOff.y())).inkAction
+        require(dragPaper(Sheet::Trace, QPointF(w0.x() + 198.0 - stepOff.x(), w0.y() + 144.0 - stepOff.y())).inkAction
                     == InkAction::Stamped && world.ink().stampedSheet == Sheet::West,
                 "Failed to stamp Rubbing #1 short step in West");
         dragPaper(Sheet::Trace, QPointF(24, 24));
-        // Climb step -> jump to 2F balcony -> jump over Crate -> push Crate straight off balcony down to 1F!
-        walkUntil(1, [&] { return localLeft() >= 248.0; }, "Walk right of Rubbing #1 step failed", 120);
+        // Approach left side of Rubbing #1 step (x<=166), jump right onto step -> jump directly into 2F loft -> hop over Crate!
+        walkUntil(-1, [&] { return localLeft() <= 166.0; }, "Walk left of Rubbing #1 step failed", 120);
         jumpOnce();
-        settle(12);
-        walkUntil(-1, [&] { return localLeft() <= 216.0; }, "Steer left onto Rubbing #1 step failed", 60);
+        settle(14);
+        walkUntil(1, [&] { return localLeft() >= 208.0; }, "Steer right onto Rubbing #1 step failed", 60);
         settle(22);
-        require(world.player().onGround && closeTo(localFeet(), 154.0), "Player did not land on Rubbing #1 short step");
-        walkUntil(-1, [&] { return localLeft() <= 182.0; }, "Approach balcony edge on step failed", 80);
+        require(world.player().onGround && closeTo(localFeet(), 144.0), "Player did not land on Rubbing #1 short step");
+        walkUntil(-1, [&] { return localLeft() <= 202.0; }, "Approach loft doorway on step failed", 80);
         jumpOnce();
-        walkUntil(-1, [&] { return localLeft() <= 116.0; }, "Jump onto 2F balcony failed", 60);
+        walkUntil(-1, [&] { return localLeft() <= 114.0; }, "Jump directly onto 2F loft failed", 80);
         settle(24);
-        require(world.player().onGround && closeTo(localFeet(), 96.0), "Player did not land on West 2F balcony");
-        // Hop cleanly over Crate (80px 2F headroom!) to its left side, then push Crate right off balcony to 1F!
+        require(world.player().onGround && closeTo(localFeet(), 96.0), "Player did not land on West 2F loft");
+        // Hop cleanly over Crate (80px 2F headroom, clear of lintel!) to its left side, then push Crate right off loft to 1F!
         jumpOnce();
-        walkUntil(-1, [&] { return localLeft() <= 46.0; }, "Jump cleanly over Crate on 2F balcony failed", 80);
+        walkUntil(-1, [&] { return localLeft() <= 42.0; }, "Jump cleanly over Crate in 2F loft failed", 80);
         settle(24);
         require(world.player().onGround && closeTo(localFeet(), 96.0) && localLeft() < crateLocalLeft(),
-                "Player did not land cleanly left of Crate on 2F balcony");
-        walkUntil(1, [&] { return crateLocalLeft() >= 137.0; }, "Push Crate off 2F balcony failed", 180);
+                "Player did not land cleanly left of Crate in 2F loft");
+        walkUntil(1, [&] { return crateLocalLeft() >= 161.0; }, "Push Crate off 2F loft failed", 180);
         settle(42);
         require(closeTo(world.crate(0).body.bottom() - w0.y(), 192.0), "Crate did not drop cleanly onto West 1F floor");
-        // Drop behind Crate on West 1F (x <= 118) so we can push it right into East!
-        walkUntil(1, [&] { return localLeft() >= 138.0; }, "Step off 2F balcony failed", 120);
+        // Drop behind Crate on West 1F so we can push it right into East!
+        walkUntil(1, [&] { return localLeft() >= 162.0; }, "Step off 2F loft failed", 120);
         settle(20);
-        walkUntil(-1, [&] { return localLeft() <= 112.0; }, "Steer left behind Crate on West 1F failed", 120);
+        walkUntil(-1, [&] { return localLeft() <= 130.0; }, "Steer left behind Crate on West 1F failed", 120);
         settle(28);
         require(closeTo(localFeet(), 192.0) && localLeft() < crateLocalLeft(),
                 "Player not back on West 1F floor behind Crate");
@@ -2360,7 +2360,7 @@ int verifyBorrowStep(const QString &output)
         require(cropRight(Sheet::Trace, 128.0).reset == ResetReason::None
                     && cropBottom(Sheet::Trace, 52.0).reset == ResetReason::None,
                 "Failed to stretch Trace to 128x52 for Rubbing #2");
-        require(dragPaper(Sheet::Trace, QPointF(w0.x() + 72.0, w0.y() - 12.0)).inkAction == InkAction::Captured,
+        require(dragPaper(Sheet::Trace, QPointF(w0.x() + 158.0, w0.y() - 12.0)).inkAction == InkAction::Captured,
                 "Failed to trace long horizontal bridge from West ceiling");
         require(world.ink().carryPieces.size() == 1 && world.ink().carryLocalRect.width() >= 116.0,
                 "Traced ceiling bridge should be >= 116px wide");
@@ -2432,7 +2432,7 @@ int verifyBorrowStep(const QString &output)
                     && cropBottom(Sheet::Trace, 52.0).reset == ResetReason::None,
                 "Failed to resize Trace for Act 4 anti-skip flat bar");
         const QPointF wCur = world.paper(Sheet::West).worldOrigin;
-        require(dragPaper(Sheet::Trace, QPointF(wCur.x() + 72.0, wCur.y() - 12.0)).inkAction == InkAction::Captured,
+        require(dragPaper(Sheet::Trace, QPointF(wCur.x() + 158.0, wCur.y() - 12.0)).inkAction == InkAction::Captured,
                 "Failed to trace flat ceiling bar for Act 4 anti-skip check");
         const QPointF flatOff = world.ink().carryLocalRect.topLeft();
         require(dragPaper(Sheet::Trace, QPointF(h0.x() + 136.0 - flatOff.x(), h0.y() + 44.0 - flatOff.y())).inkAction
