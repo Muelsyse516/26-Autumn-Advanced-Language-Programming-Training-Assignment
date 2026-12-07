@@ -347,7 +347,7 @@ LevelData createBorrowStepLevel()
     level.lensAntiGravity = true;
     level.horizontalPaperTravel = false;
     level.westLiftLatch.clear();
-    level.goalStyle = GoalStyle::BridgeCorner;
+    level.goalStyle = GoalStyle::Flag;
 
     // 07 Formal V4 (5-window architectural synthesis — 4 distinct rubbing applications, ZERO artificial blocks!):
     //   - 3 natural rooms: West (Courtyard + 2F Balcony, right-crop), East (Laser Vault, top-crop),
@@ -463,7 +463,7 @@ LevelData createVersoLevel()
     level.title = QStringLiteral("折痕回廊 · Verso");
     level.lensAntiGravity = false;
     level.horizontalPaperTravel = false;
-    level.goalStyle = GoalStyle::CreaseCorner;
+    level.goalStyle = GoalStyle::Flag;
 
     // A (West): start page with player + sole wooden crate; doorway faces right.
     level.papers[sheetIndex(Sheet::West)] = {
@@ -518,7 +518,7 @@ LevelData createVersoStairsLevel()
     level.title = QStringLiteral("折痕回廊 · Stairs");
     level.lensAntiGravity = false;
     level.horizontalPaperTravel = false;
-    level.goalStyle = GoalStyle::CreaseCorner;
+    level.goalStyle = GoalStyle::Flag;
 
     // A (West, fixed at x=0..160, y=20..244): 3 stone steps descending to right port (global y=168..216).
     level.papers[sheetIndex(Sheet::West)] = {
@@ -605,7 +605,7 @@ LevelData createVersoFinaleLevel()
     level.title = QStringLiteral("折痕回廊 · Verso");
     level.lensAntiGravity = false;
     level.horizontalPaperTravel = false;
-    level.goalStyle = GoalStyle::CreaseCorner;
+    level.goalStyle = GoalStyle::Flag;
 
     // A (West, 260x230, freely draggable): start chamber with player + crate; exclusive Arch mid port.
     level.papers[sheetIndex(Sheet::West)] = {

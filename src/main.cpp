@@ -7,12 +7,14 @@
 #include "ui/TitleWindow.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QDataStream>
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -2173,11 +2175,10 @@ int verifyBorrowStep(const QString &output)
     QTextStream out(&log);
     try {
         const auto level = createBorrowStepLevel();
-        require(level.inkPuzzle.has_value() && level.goalStyle == GoalStyle::BridgeCorner
+        require(level.inkPuzzle.has_value() && level.goalStyle == GoalStyle::Flag
                     && level.lensAntiGravity && level.inkPuzzle->freeStamp
                     && level.inkPuzzle->traceSheet == Sheet::Trace
-                    && Handwriting::isSupported(level.title)
-                    && Handwriting::isSupported(QStringLiteral("手账收纸 · Bridge")),
+                    && Handwriting::isSupported(level.title),
                 "Stage 07 A+B spec, goal style, or handwriting copy invalid");
 
         GameController game(loadLevels(QCoreApplication::applicationDirPath()), QRect(QPoint(), workSize));
@@ -2514,7 +2515,7 @@ int verifyVerso(const QString &output)
     try {
         const auto level = createVersoLevel();
         require(level.verso.has_value() && !level.inkPuzzle.has_value()
-                    && level.goalStyle == GoalStyle::CreaseCorner
+                    && level.goalStyle == GoalStyle::Flag
                     && !level.paper(Sheet::Lens).enabled(),
                 "Act 2 level spec, goal style, or lens absence invalid");
         for (const QString &copy : {
@@ -3761,7 +3762,7 @@ int verifyInk(const QString &output)
         require(!game.isInkTutorial() && game.isInkPrototype()
                     && world.level().number == 105
                     && world.level().title == QStringLiteral("纸隙浮桥 · Span")
-                    && world.level().goalStyle == GoalStyle::BridgeCorner
+                    && world.level().goalStyle == GoalStyle::Flag
                     && !world.completed(),
                 "Enter after tutorial completion did not enter Act 1");
         require(!world.ink().hasCarry && !world.ink().stamped && world.ink().stampedLocalRect.isEmpty()
@@ -4128,12 +4129,48 @@ int verify(const QString &destination, bool runPerf = true)
 }
 }
 
+int exportAppIcon(const QString &icoPath)
+{
+    QList<QByteArray> pngs;
+    const std::array<int, 7> sizes{16, 24, 32, 48, 64, 128, 256};
+    for (int sz : sizes) {
+        QByteArray bytes;
+        QBuffer buf(&bytes);
+        buf.open(QIODevice::WriteOnly);
+        if (!SketchPainter::renderAppIcon(sz).save(&buf, "PNG"))
+            return 1;
+        pngs.append(bytes);
+    }
+    const QFileInfo info(icoPath);
+    if (!QDir().mkpath(info.absolutePath()))
+        return 1;
+    QFile file(icoPath);
+    if (!file.open(QIODevice::WriteOnly))
+        return 1;
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out << quint16(0) << quint16(1) << quint16(sizes.size());
+    quint32 offset = 6u + 16u * quint32(sizes.size());
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        const quint8 dim = sizes[i] >= 256 ? 0 : quint8(sizes[i]);
+        const quint32 len = quint32(pngs[int(i)].size());
+        out << dim << dim << quint8(0) << quint8(0) << quint16(1) << quint16(32) << len << offset;
+        offset += len;
+    }
+    for (const QByteArray &bytes : pngs)
+        file.write(bytes);
+    return file.flush() ? 0 : 1;
+}
+
 int main(int argc, char *argv[])
 {
     const int argumentCount = argc;
     QApplication app(argc, argv);
     app.setApplicationName(PaperCopy::product.toString());
+    app.setWindowIcon(SketchPainter::appIcon());
     const QStringList arguments = app.arguments();
+    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--export-icon"))
+        return exportAppIcon(arguments.at(2));
     if (arguments.contains(QStringLiteral("--verify"))) {
         if (argumentCount != 3 || arguments.size() != 3 || arguments.at(1) != QStringLiteral("--verify")
             || arguments.at(2) == QStringLiteral("--verify") || arguments.at(2).trimmed().isEmpty())

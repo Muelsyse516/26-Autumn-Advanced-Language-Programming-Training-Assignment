@@ -4,6 +4,7 @@
 #include "render/Handwriting.h"
 #include "render/SketchVfx.h"
 
+#include <QIcon>
 #include <QImage>
 #include <QPainter>
 #include <optional>
@@ -69,4 +70,6 @@ public:
     static QImage titleDesktop(const QSize &size, const TitleWindow &title);
     static QImage glyphSheet(const QSize &size);
     static QImage desktop(const QSize &size, const WorldSimulation &world, const SketchVfx *vfx = nullptr);
+    static QImage renderAppIcon(int size);
+    static QIcon appIcon();
 };

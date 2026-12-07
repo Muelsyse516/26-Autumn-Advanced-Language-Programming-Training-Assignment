@@ -3777,3 +3777,25 @@ QImage SketchPainter::desktop(const QSize &size, const WorldSimulation &world, c
     }
     return image;
 }
+
+QImage SketchPainter::renderAppIcon(int size)
+{
+    QImage image(size, size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    // Center the 28x28 hand-drawn paper hero + red scarf tail cleanly inside the icon square.
+    p.translate(size * 0.54, size * 0.52);
+    const qreal s = size / 35.0;
+    p.scale(s, s);
+    drawFoldedPlayer(p, 0.0, 1, 0.0, true, HeroMood::Idle, 0.0);
+    return image;
+}
+
+QIcon SketchPainter::appIcon()
+{
+    QIcon icon;
+    for (int sz : {16, 24, 32, 48, 64, 128, 256})
+        icon.addPixmap(QPixmap::fromImage(renderAppIcon(sz)));
+    return icon;
+}
