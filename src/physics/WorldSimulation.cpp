@@ -546,21 +546,12 @@ bool WorldSimulation::inkTargetBlocked() const
             return false;
         const auto pieces = inkCarryWorldRects();
         const QRectF win = window(*sheet);
+        // Only block if a body physically overlaps the NEW stamp destination; replacing an old stamp
+        // while a crate or player rests on it simply lets gravity drop them cleanly (prevents soft-locks!).
         for (const auto &body : m_bodies) {
             if (occupies(body, *sheet)) {
                 for (const QRectF &piece : pieces) {
                     if (intersects(body.body, piece.intersected(win)))
-                        return true;
-                }
-            }
-            if (m_ink.stamped && occupies(body, m_ink.stampedSheet)) {
-                const QPointF oldOrigin = paper(m_ink.stampedSheet).worldOrigin;
-                for (const QRectF &localOld : m_ink.stampedPieces) {
-                    const QRectF old = localOld.translated(oldOrigin);
-                    const bool overlapsX = body.body.right() > old.left() && body.body.left() < old.right();
-                    if (overlapsX && (intersects(body.body, old)
-                                      || qAbs(body.body.bottom() - old.top()) < 0.5
-                                      || qAbs(body.body.top() - old.bottom()) < 0.5))
                         return true;
                 }
             }
