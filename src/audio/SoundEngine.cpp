@@ -8,6 +8,7 @@
 #include <thread>
 
 #ifdef Q_OS_WIN
+#include <QThread>
 #include <qt_windows.h>
 #include <mmsystem.h>
 #endif
@@ -183,9 +184,9 @@ std::vector<float> buildGravityFlip()
 
 std::vector<float> buildCropRustle()
 {
-    std::vector<float> clip(int(0.056 * sampleRate), 0.0f);
-    addPaperNoise(clip, 0.0f, 0.054f, 950.0f, 3100.0f, 0.48f, 607u, 1.7f);
-    addTone(clip, 0.0f, 0.032f, 260.0f, 310.0f, 0.10f, 2.2f, 0.0f, 0.0f);
+    std::vector<float> clip(int(0.066 * sampleRate), 0.0f);
+    addPaperNoise(clip, 0.0f, 0.064f, 950.0f, 2900.0f, 0.48f, 607u, 1.7f);
+    addTone(clip, 0.0f, 0.037f, 260.0f, 310.0f, 0.10f, 2.2f, 0.0f, 0.0f);
     normalizePeak(clip, 0.21f);
     return clip;
 }
@@ -265,7 +266,7 @@ std::vector<float> buildUiClick()
 int cooldownFor(SoundEngine::Cue cue)
 {
     switch (cue) {
-    case SoundEngine::Cue::CropRustle: return 95;
+    case SoundEngine::Cue::CropRustle: return 120;
     case SoundEngine::Cue::CratePush: return 175;
     case SoundEngine::Cue::PaperPickup: return 65;
     case SoundEngine::Cue::PaperDrop: return 65;
@@ -277,6 +278,10 @@ int cooldownFor(SoundEngine::Cue cue)
 
 struct SoundEngine::Impl {
 #ifdef Q_OS_WIN
+    QThread controlThread;
+    QObject *control = nullptr;
+    enum class BgmState { Ready, Playing, Paused };
+    BgmState bgmState = BgmState::Ready;
     HWAVEOUT waveOut = nullptr;
     HANDLE event = nullptr;
     std::array<WAVEHDR, bufferCount> headers{};
@@ -298,16 +303,39 @@ SoundEngine::SoundEngine()
 
 SoundEngine::~SoundEngine()
 {
-    closeBgm();
-    stopMixer();
+#ifdef Q_OS_WIN
+    if (m_impl->control) {
+        m_impl->controlThread.quit();
+        m_impl->controlThread.wait();
+    }
+#endif
 }
 
 void SoundEngine::enableAudio(const QString &baseDir)
 {
-    if (!m_enabled.exchange(true))
-        startMixer();
-    if (!m_hasBgm && !baseDir.isEmpty())
-        loadExternalBgm(baseDir);
+#ifdef Q_OS_WIN
+    if (!m_impl->control) {
+        // WinMM device startup and MCI commands can block. Keep them off the GUI thread.
+        auto &thread = m_impl->controlThread;
+        auto *control = m_impl->control = new QObject;
+        control->moveToThread(&thread);
+        QObject::connect(&thread, &QThread::finished, control, [this] {
+            closeBgm();
+            stopMixer();
+        });
+        QObject::connect(&thread, &QThread::finished, control, &QObject::deleteLater);
+        thread.start();
+    }
+    QMetaObject::invokeMethod(m_impl->control, [this, baseDir] {
+        if (!m_enabled.exchange(true))
+            startMixer();
+        if (!hasExternalBgm() && !baseDir.isEmpty())
+            loadExternalBgm(baseDir);
+    }, Qt::QueuedConnection);
+#else
+    Q_UNUSED(baseDir);
+    m_enabled.store(true, std::memory_order_relaxed);
+#endif
 }
 
 void SoundEngine::startMixer()
@@ -506,7 +534,7 @@ void SoundEngine::loadExternalBgm(const QString &baseDir)
     const QString openCmd = QStringLiteral("open \"%1\" type mpegvideo alias twiw_bgm").arg(foundPath);
     if (mciSendStringW(reinterpret_cast<LPCWSTR>(openCmd.utf16()), nullptr, 0, nullptr) != 0)
         return;
-    m_hasBgm = true;
+    m_hasBgm.store(true, std::memory_order_relaxed);
     updateBgmState();
 #else
     Q_UNUSED(baseDir);
@@ -516,33 +544,68 @@ void SoundEngine::loadExternalBgm(const QString &baseDir)
 void SoundEngine::updateBgmState()
 {
 #ifdef Q_OS_WIN
-    if (!m_hasBgm)
+    if (!hasExternalBgm())
         return;
+    using State = Impl::BgmState;
+    auto &state = m_impl->bgmState;
     if (m_muted.load(std::memory_order_relaxed)) {
-        mciSendStringW(L"setaudio twiw_bgm volume to 0", nullptr, 0, nullptr);
-        mciSendStringW(L"pause twiw_bgm", nullptr, 0, nullptr);
-    } else {
-        mciSendStringW(L"setaudio twiw_bgm volume to 450", nullptr, 0, nullptr);
-        mciSendStringW(L"play twiw_bgm repeat", nullptr, 0, nullptr);
+        if (state == State::Playing) {
+            mciSendStringW(L"setaudio twiw_bgm volume to 0", nullptr, 0, nullptr);
+            if (mciSendStringW(L"pause twiw_bgm", nullptr, 0, nullptr) == 0)
+                state = State::Paused;
+        }
+        return;
     }
+
+    mciSendStringW(L"setaudio twiw_bgm volume to 450", nullptr, 0, nullptr);
+    if (state == State::Playing)
+        return;
+    if ((state == State::Paused && mciSendStringW(L"resume twiw_bgm", nullptr, 0, nullptr) == 0)
+        || mciSendStringW(L"play twiw_bgm repeat", nullptr, 0, nullptr) == 0)
+        state = State::Playing;
 #endif
+}
+
+QString SoundEngine::bgmStatus(const QString &field) const
+{
+#ifdef Q_OS_WIN
+    if (m_impl->control) {
+        QString result;
+        QMetaObject::invokeMethod(m_impl->control, [&] {
+            const auto command = QStringLiteral("status twiw_bgm %1").arg(field);
+            wchar_t value[32]{};
+            const auto error = mciSendStringW(reinterpret_cast<LPCWSTR>(command.utf16()), value, 32, nullptr);
+            if (!error)
+                result = QString::fromWCharArray(value);
+        }, Qt::BlockingQueuedConnection);
+        return result;
+    }
+#else
+    Q_UNUSED(field);
+#endif
+    return {};
 }
 
 void SoundEngine::closeBgm()
 {
 #ifdef Q_OS_WIN
-    if (!m_hasBgm)
+    if (!hasExternalBgm())
         return;
     mciSendStringW(L"stop twiw_bgm", nullptr, 0, nullptr);
     mciSendStringW(L"close twiw_bgm", nullptr, 0, nullptr);
-    m_hasBgm = false;
+    m_hasBgm.store(false, std::memory_order_relaxed);
 #endif
 }
 
 void SoundEngine::setMuted(bool muted)
 {
-    m_muted.store(muted, std::memory_order_relaxed);
-    updateBgmState();
+    if (m_muted.exchange(muted, std::memory_order_relaxed) == muted)
+        return;
+#ifdef Q_OS_WIN
+    if (m_impl->control) {
+        QMetaObject::invokeMethod(m_impl->control, [this] { updateBgmState(); }, Qt::QueuedConnection);
+    }
+#endif
 }
 
 bool SoundEngine::selfTest()

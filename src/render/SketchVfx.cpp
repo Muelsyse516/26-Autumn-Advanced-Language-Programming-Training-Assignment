@@ -363,7 +363,7 @@ VfxStepSignals SketchVfx::observe(const WorldSimulation &world,
             + qAbs(nowCrop.top() - wasCrop.top()) + qAbs(nowCrop.bottom() - wasCrop.bottom());
         if (diff > 1.2) {
             sig.cropped = true;
-            if (!isLens(sheet) && rand01() < 0.55) {
+            if (!isOverlay(sheet) && rand01() < 0.55) {
                 const QRectF wr = world.window(sheet);
                 QPointF edgePt = wr.center();
                 if (qAbs(nowCrop.right() - wasCrop.right()) > 0.5)

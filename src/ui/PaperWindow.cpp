@@ -11,7 +11,7 @@
 
 PaperWindow::PaperWindow(Sheet sheet, GameController &controller)
     : QWidget(nullptr, Qt::FramelessWindowHint | Qt::Window
-                | (isLens(sheet) ? Qt::WindowStaysOnTopHint : Qt::WindowFlags())),
+                | (isOverlay(sheet) ? Qt::WindowStaysOnTopHint : Qt::WindowFlags())),
       m_sheet(sheet), m_controller(controller)
 {
     QString title = PaperCopy::product.toString();
@@ -23,8 +23,10 @@ PaperWindow::PaperWindow(Sheet sheet, GameController &controller)
         title += QStringLiteral(" · Hub");
     else if (isLens(sheet))
         title += QStringLiteral(" · Lens");
+    else if (isTrace(sheet))
+        title += QStringLiteral(" · Trace");
     setWindowTitle(title);
-    setAttribute(isLens(sheet) ? Qt::WA_TranslucentBackground : Qt::WA_OpaquePaintEvent);
+    setAttribute(isOverlay(sheet) ? Qt::WA_TranslucentBackground : Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
 }
@@ -127,7 +129,7 @@ void PaperWindow::paintEvent(QPaintEvent *event)
                          world, m_hoverEdges, &m_controller.vfx(), m_hoverAction,
                          false, m_controller.isBackdropEnabled(),
                          cache, m_controller.displayScale(), cache ? event->region() : QRegion(),
-                         isLens(m_sheet), m_hoverClip);
+                         isOverlay(m_sheet), m_hoverClip);
 }
 
 Qt::Edges PaperWindow::resizeEdges(const QSizeF &size, const QPointF &position, Qt::Edges allowed)
@@ -222,6 +224,11 @@ void PaperWindow::updateCursor(const QPointF &position)
 
 void PaperWindow::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::RightButton && isTrace(m_sheet)) {
+        m_controller.clearTraceCarry();
+        event->accept();
+        return;
+    }
     if (event->button() != Qt::LeftButton)
         return;
     raise();
@@ -271,9 +278,10 @@ void PaperWindow::mouseReleaseEvent(QMouseEvent *event)
         const bool wasMove = !m_resizeEdges;
         dragTo(event->globalPosition());
         m_dragPaper.reset();
-        m_controller.onPaperReleased(m_sheet);
-        if (wasMove)
+        if (wasMove) {
+            m_controller.onPaperReleased(m_sheet);
             m_controller.playPaperDrop(m_sheet);
+        }
     }
     updateCursor(event->position());
 }

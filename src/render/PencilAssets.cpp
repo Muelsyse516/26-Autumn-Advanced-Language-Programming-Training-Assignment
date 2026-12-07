@@ -79,7 +79,8 @@ const QBrush &paper(Sheet sheet)
     case Sheet::North: return tonePaper<Sheet::North>();
     case Sheet::Hub: return tonePaper<Sheet::Hub>();
     case Sheet::West:
-    case Sheet::Lens: return tonePaper<Sheet::West>();
+    case Sheet::Lens:
+    case Sheet::Trace: return tonePaper<Sheet::West>();
     }
     return tonePaper<Sheet::West>();
 }

@@ -39,11 +39,12 @@ public:
     void setMuted(bool muted);
     void toggleMuted() { setMuted(!m_muted.load(std::memory_order_relaxed)); }
     bool isMuted() const { return m_muted.load(std::memory_order_relaxed); }
-    bool hasExternalBgm() const { return m_hasBgm; }
+    bool hasExternalBgm() const { return m_hasBgm.load(std::memory_order_relaxed); }
 
     static bool selfTest();
 
 private:
+    friend class ControllerVerification;
     struct Impl;
     struct Voice {
         int cueIndex = -1;
@@ -58,6 +59,7 @@ private:
     void stopMixer();
     void loadExternalBgm(const QString &baseDir);
     void updateBgmState();
+    QString bgmStatus(const QString &field) const;
     void closeBgm();
     void mixBlock(short *interleavedStereo, int frames);
 
@@ -68,7 +70,7 @@ private:
     std::mutex m_mutex;
     std::atomic<bool> m_muted{false};
     std::atomic<bool> m_enabled{false};
-    bool m_hasBgm = false;
+    std::atomic<bool> m_hasBgm{false};
     quint32 m_jitterSeed = 0x51a7c3u;
     std::unique_ptr<Impl> m_impl;
 };

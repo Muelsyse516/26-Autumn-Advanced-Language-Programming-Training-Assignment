@@ -21,7 +21,7 @@ enum class CornerAction;
 
 enum class AppScreen { TitleHome, TitleChapters, Playing };
 
-enum class FrameWork { Physics, Layout, West, East, North, Hub, Lens, Title, Mat, Count };
+enum class FrameWork { Physics, Layout, West, East, North, Hub, Lens, Trace, Title, Mat, Count };
 
 struct FrameTiming {
     std::array<qint64, static_cast<int>(FrameWork::Count)> nanos{};
@@ -72,6 +72,7 @@ public:
     void requestQuit();
     void requestPaper(Sheet sheet, PaperState target, bool translation);
     void onPaperReleased(Sheet sheet);
+    void clearTraceCarry();
     StepEvents fixedStep();
 
     PaperWindow &window(Sheet sheet);

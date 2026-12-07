@@ -16,6 +16,7 @@ MOC_DIR = build/moc
 RCC_DIR = build/rcc
 INCLUDEPATH += src
 win32:LIBS += -lwinmm -luser32
+win32:RC_ICONS = resources/app_icon.ico
 
 SOURCES += src/main.cpp \
     src/core/LevelLoader.cpp \
