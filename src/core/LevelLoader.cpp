@@ -590,26 +590,26 @@ LevelData createVersoFinaleLevel()
     auto &east = level.pages[sheetIndex(Sheet::East)];
     east.platforms = {
         QRectF(0, 242, 276, 26),   // Full-width low corridor floor
-        QRectF(0, 156, 48, 12),    // Left-mid entry shelf from A (48px behind dropped crate)
-        QRectF(94, 198, 24, 8),    // Recovery step to climb back to A (36px clearance underneath for crate)
+        QRectF(0, 156, 24, 12),    // Release the crate early enough to clear the recovery step
+        QRectF(94, 198, 24, 6),    // Recovery step back to A, above the crate lane
         QRectF(118, 0, 12, 176),   // Vertical divider wall sealing drop shaft from stairs (66px clearance below)
         QRectF(130, 156, 146, 14), // Right-mid floor sealing low corridor from stairs
-        QRectF(130, 116, 56, 12),  // Intermediate stone climb step (40px above mid, 34px chimney)
-        QRectF(220, 76, 56, 12)    // High seam ledge (40px above step, 34px horizontal gap)
+        QRectF(130, 116, 54, 12),  // Intermediate stone climb step (40px above mid)
+        QRectF(240, 76, 36, 8)     // High seam ledge with a 56px open jump lane
     };
 
     // C: Full-width solid high beam, central divider + G1 (high) / G2 (low) gates, P1 pressure plate,
-    // symmetric low<->mid stairwells with 36px crate clearance underneath, and linkage lever L on high-right.
+    // symmetric low<->mid stairwells above the crate lane, and linkage lever L on high-right.
     auto &hub = level.pages[sheetIndex(Sheet::Hub)];
     hub.platforms = {
         QRectF(0, 246, 284, 30),   // Full-width low floor
         QRectF(0, 80, 284, 14),    // Full-width high beam sealing mid from high
         QRectF(134, 0, 16, 20),    // High gate G1 header
         QRectF(134, 94, 16, 78),   // Central mid divider wall sealing left-mid from right-mid
-        QRectF(0, 160, 40, 12),    // Left-mid seam ledge (32px clear chimney to step)
-        QRectF(72, 202, 28, 8),    // Left low->mid step (36px clearance below for crate)
-        QRectF(244, 160, 40, 12),  // Right-mid seam ledge (32px clear chimney to step)
-        QRectF(184, 202, 28, 8)    // Right low<->mid bidirectional step (36px clearance below for crate)
+        QRectF(0, 160, 36, 12),    // Left-mid seam ledge (48px open jump lane)
+        QRectF(84, 202, 24, 6),    // Left low<->mid step (38px clearance for the crate)
+        QRectF(248, 160, 36, 12),  // Right-mid seam ledge (48px open jump lane)
+        QRectF(176, 202, 24, 6)    // Right low<->mid step (38px clearance for the crate)
     };
     hub.buttons = {
         {QStringLiteral("P1"), QRectF(96, 238, 38, 8), false}

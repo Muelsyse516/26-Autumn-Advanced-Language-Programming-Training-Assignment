@@ -34,7 +34,6 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
-#include <mmsystem.h>
 #endif
 
 class ControllerVerification {
@@ -83,6 +82,7 @@ public:
     static void enableClock(GameController &game) { game.m_animate = true; }
     static void stopClock(GameController &game) { game.stopClock(); }
     static SoundEngine &sound(GameController &game) { return game.m_sound; }
+    static QString bgmMode(const SoundEngine &sound) { return sound.bgmStatus(QStringLiteral("mode")); }
     static void playStageEffects(GameController &game) { game.m_vfx.resetForStage(game.m_world, true); }
 };
 
@@ -1827,16 +1827,13 @@ void verifyExternalBgm(const Levels &levels, QTextStream &out)
         pcm << qint16(180 * qSin(i * (2 * M_PI * 240 / sampleRate)));
     require(pcm.status() == QDataStream::Ok, "could not write PCM samples");
     wave.close();
-    const auto mode = [] {
-        wchar_t value[32]{};
-        const auto error = mciSendStringW(L"status twiw_bgm mode", value, 32, nullptr);
-        return error == 0 ? QString::fromWCharArray(value) : QString::number(error);
-    };
     GameController game(levels);
     game.start(false);
     auto &sound = ControllerVerification::sound(game);
+    const auto mode = [&] { return ControllerVerification::bgmMode(sound); };
     sound.enableAudio(fixture.path());
-    require(sound.hasExternalBgm(), "external WAV was not loaded by the runtime audio backend");
+    require(waitFor([&] { return sound.hasExternalBgm(); }, 5000),
+            "external WAV was not loaded by the runtime audio backend");
     require(waitFor([&] { return mode() == "playing"; }), "external WAV did not start: " + mode());
     QElapsedTimer elapsed;
     elapsed.start();
@@ -3294,12 +3291,9 @@ int verifyVersoFinale(const QString &output)
                 "A did not snap Arch mid seam to B(recto) while B-C stayed docked");
         shot("02-a-b-c.png");
 
-        // 4. Push crate from A into B(recto) shaft, verify drop to B low + recovery climb back to A + occupied-B flip block.
-        walkUntil(1, [&] { return world.crate(0).owner == Sheet::East && cLeft() >= 48.0; },
-                  "Push crate from A into B(recto) left-mid shaft failed");
-        settle(30);
-        require(world.crate(0).owner == Sheet::East && closeTo(cFeet(), 242.0) && cLeft() >= 44.0,
-                "Crate did not drop cleanly onto B(recto) low floor");
+        // 4. Keep pushing through the drop so the test can catch a crate snagging on the recovery step.
+        walkUntil(1, [&] { return world.crate(0).owner == Sheet::East && closeTo(cFeet(), 242.0); },
+                  "Continuous push did not drop the crate onto B(recto) low floor");
         // Verify occupied B cannot flip even if dragged against C's right crease.
         {
             const QPointF savedB = world.window(Sheet::East).topLeft();
@@ -3327,9 +3321,9 @@ int verifyVersoFinale(const QString &output)
         walkUntil(1, [&] { return world.crate(0).owner == Sheet::Hub && world.pressed("P1"); },
                   "Push crate through B low onto C P1 failed", 520);
         // Keep pushing right to prove closed G2 stably stops crate on P1 AND blocks sneaking through C low!
-        for (int i = 0; i < 45; ++i)
-            require(game.fixedStep().reset == ResetReason::None, "Reset pushing against G2");
-        walkUntil(1, [&] { return cLeft() >= 101.5; }, "Crate did not seat firmly against closed G2");
+        key(west, Qt::Key_D, true);
+        settle(45);
+        key(west, Qt::Key_D, false);
         require(world.pressed("P1") && world.pressed("G1") && !world.pressed("G2")
                     && closeTo(cLeft(), 102.0) && world.player().owner == Sheet::Hub && pLeft() + playerSize <= 103.0,
                 "Anti-bypass #2 failed: closed G2 did not seat crate on P1 or block C low passage");
@@ -3340,19 +3334,19 @@ int verifyVersoFinale(const QString &output)
         jumpRun(1, 14, 24);
         require(world.player().owner == Sheet::East && closeTo(pFeet(), 198.0),
                 "B low->mid recovery step (y=198) unreachable");
-        jumpRun(-1, 16, 26);
+        jumpRun(-1, 22, 26);
         require(world.player().owner == Sheet::East && closeTo(pFeet(), 156.0),
                 "B recovery step -> left-mid shelf (y=156) unreachable");
         walkUntil(-1, [&] { return world.player().owner == Sheet::West; }, "Return from B left-mid to A failed");
         // Drop back down into B low and return to C left-low.
         walkUntil(1, [&] { return world.player().owner == Sheet::East && pLeft() >= 52.0; }, "Re-enter B shaft failed");
         settle(30);
-        walkUntil(1, [&] { return world.player().owner == Sheet::Hub && pLeft() >= 16.0; }, "Return to C left-low failed");
+        walkUntil(1, [&] { return world.player().owner == Sheet::Hub && pLeft() >= 40.0; }, "Return to C left-low failed");
 
         // 5. Climb C left-low -> C left-mid, test Anti-bypass #2 (solid beam blocks C mid -> C high).
         jumpRun(1, 14, 24);
         require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 202.0), "Climb onto C left step (y=202) failed");
-        jumpRun(-1, 16, 26);
+        jumpRun(-1, 19, 26);
         require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 160.0), "Climb onto C left-mid (y=160) failed");
         jumpRun(0, 18, 22);
         require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 160.0),
@@ -3362,8 +3356,15 @@ int verifyVersoFinale(const QString &output)
         walkUntil(-1, [&] { return world.player().owner == Sheet::East && pLeft() <= 208.0; },
                   "Cross from C left-mid into B(recto) right-mid failed");
         require(closeTo(pFeet(), 156.0), "Expected player on B(recto) mid floor");
-        jumpRun(-1, 14, 24);
-        require(world.player().owner == Sheet::East && closeTo(pFeet(), 116.0), "Climb onto B(recto) step (y=116) failed");
+        // Let the player jump before pressing left, as well as jumping while running.
+        key(west, Qt::Key_Space, true);
+        const auto jumpFromMid = game.fixedStep();
+        key(west, Qt::Key_Space, false);
+        require(jumpFromMid.jumped && jumpFromMid.reset == ResetReason::None, "Expected grounded B(recto) mid jump");
+        settle(8);
+        walkUntil(-1, [&] { return pLeft() <= 165.0; }, "Jump left from B(recto) mid failed", 24);
+        settle(24);
+        require(world.player().owner == Sheet::East && closeTo(pFeet(), 116.0), QStringLiteral("Climb onto B(recto) step failed at x=%1 feet=%2").arg(pLeft()).arg(pFeet()));
         walkUntil(1, [&] { return pLeft() >= 160.0; }, "Align at B(recto) step edge failed");
         jumpRun(1, 18, 24);
         require(world.player().owner == Sheet::East && closeTo(pFeet(), 76.0), "Climb onto B(recto) high (y=76) failed");
@@ -3428,7 +3429,7 @@ int verifyVersoFinale(const QString &output)
         walkUntil(1, [&] { return pLeft() >= 240.0; }, "Position right of C right step failed");
         jumpRun(-1, 14, 24);
         require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 202.0), "Climb onto C right step (y=202) failed");
-        jumpRun(1, 16, 26);
+        jumpRun(1, 19, 26);
         require(world.player().owner == Sheet::Hub && closeTo(pFeet(), 160.0), "Climb onto C right-mid (y=160) failed");
         walkUntil(1, [&] { return world.player().owner == Sheet::East && pLeft() >= 40.0; }, "Re-enter B(verso) mid failed");
         jumpRun(1, 14, 24);

@@ -1492,51 +1492,41 @@ void drawSeamRegistrationTicks(QPainter &p, Sheet sheet, const QRectF &visible, 
                     p.setPen(QPen(ruleColor, 1.25, Qt::SolidLine, Qt::RoundCap));
                     p.drawLine(QPointF(edgeX + dir * 1.8, y0), QPointF(edgeX + dir * 1.8, y1));
 
+                    constexpr qreal profileScale = 0.78;
+                    if (!isArch && !isDovetail) {
+                        p.setPen(QPen(QColor(124, 92, 68, 175), 1.0, Qt::SolidLine, Qt::RoundCap));
+                        for (int i = 0; i < int(port.profile); ++i) {
+                            const qreal y = y0 + i * 3.5 * profileScale;
+                            p.drawLine(QPointF(edgeX + dir * 1.0, y),
+                                       QPointF(edgeX + dir * 7.5 * profileScale, y));
+                        }
+                    }
+
+                    p.translate(edgeX, yMid);
+                    p.scale(dir * profileScale, profileScale);
                     if (isArch) {
-                        // Exclusive semicircular arch tooth (A <-> B recto mid).
-                        const QRectF arcBox(edgeX + (dir > 0 ? 1.5 : -11.5), yMid - 7.5, 10.0, 15.0);
                         p.setBrush(QColor(232, 168, 56, 72));
                         p.setPen(QPen(QColor(178, 92, 34, 220), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
                         QPainterPath arch;
-                        if (dir > 0) {
-                            arch.moveTo(edgeX + 1.8, yMid - 7.5);
-                            arch.arcTo(QRectF(edgeX - 5.2, yMid - 7.5, 14.0, 15.0), 90.0, -180.0);
-                            arch.lineTo(edgeX + 1.8, yMid + 7.5);
-                        } else {
-                            arch.moveTo(edgeX - 1.8, yMid - 7.5);
-                            arch.arcTo(QRectF(edgeX - 8.8, yMid - 7.5, 14.0, 15.0), 90.0, 180.0);
-                            arch.lineTo(edgeX - 1.8, yMid + 7.5);
-                        }
+                        arch.moveTo(1.8, -7.5);
+                        arch.arcTo(QRectF(-5.2, -7.5, 14.0, 15.0), 90.0, -180.0);
+                        arch.lineTo(1.8, 7.5);
                         p.drawPath(arch);
-                        Q_UNUSED(arcBox);
                     } else if (isDovetail) {
-                        // Exclusive dovetail wedge tooth (B verso <-> D low).
-                        const QPolygonF wedge{
-                            {edgeX + dir * 1.5, yMid - 8.0},
-                            {edgeX + dir * 9.5, yMid - 4.0},
-                            {edgeX + dir * 6.0, yMid},
-                            {edgeX + dir * 9.5, yMid + 4.0},
-                            {edgeX + dir * 1.5, yMid + 8.0}
-                        };
                         p.setBrush(QColor(47, 158, 143, 66));
                         p.setPen(QPen(QColor(38, 122, 112, 225), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                        p.drawPolygon(wedge);
+                        p.drawPolygon(QPolygonF{{1.5, -8.0}, {9.5, -4.0}, {6.0, 0.0},
+                                                {9.5, 4.0}, {1.5, 8.0}});
                     } else {
-                        // 3-tier B <-> C teeth: Single (1 bar + circle), Double (2 bars + square), Triple (3 bars + triangle).
-                        p.setPen(QPen(QColor(124, 92, 68, 175), 1.15, Qt::SolidLine, Qt::RoundCap));
-                        for (int i = 0; i < int(port.profile); ++i) {
-                            const qreal y = y0 + i * 3.5;
-                            p.drawLine(QPointF(edgeX + dir * 1.0, y), QPointF(edgeX + dir * 7.5, y));
-                        }
                         p.setBrush(QColor(250, 244, 230, 220));
                         p.setPen(QPen(QColor(96, 74, 54, 210), 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                        const qreal cx = edgeX + dir * 6.0;
+                        constexpr qreal cx = 6.0;
                         if (port.profile == PortProfile::Single) {
-                            p.drawEllipse(QPointF(cx, yMid), 3.3, 3.3);
+                            p.drawEllipse(QPointF(cx, 0.0), 3.3, 3.3);
                         } else if (port.profile == PortProfile::Double) {
-                            p.drawRect(QRectF(cx - 3.2, yMid - 3.2, 6.4, 6.4));
+                            p.drawRect(QRectF(cx - 3.2, -3.2, 6.4, 6.4));
                         } else if (port.profile == PortProfile::Triple) {
-                            p.drawPolygon(QPolygonF{{cx, yMid - 4.0}, {cx + 3.8, yMid + 3.2}, {cx - 3.8, yMid + 3.2}});
+                            p.drawPolygon(QPolygonF{{cx, -4.0}, {cx + 3.8, 3.2}, {cx - 3.8, 3.2}});
                         }
                     }
                     p.restore();
