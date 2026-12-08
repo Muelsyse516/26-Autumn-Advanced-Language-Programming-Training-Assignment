@@ -8,72 +8,77 @@
 
 ## 核心玩法与特色
 
-- **0px 无边框纯纸窗口**：全系列窗口采用无厚度边框的自绘冷压速写纸与半透明描图纸，拼贴严丝合缝、叠窗零遮挡；
+- **0px 无边框纯纸窗口**：全系列窗口采用无厚度边框的自绘冷压速写纸与半透明描图纸，支持自由拖曳与内侧 `10 px` 边缘裁剪/缩放，拼贴严丝合缝；
 - **拖动窗口四边改写物理世界**：
-  - **窗底电梯**：上拉窗口底边框，同步托举主角与重木箱上高台；
-  - **裁刺成桥**：将窗口底边抬升至尖刺上方，直接把尖刺裁切到窗外，踩着窗口底边框安全过坑；
-  - **窗边拨箱**：向内收缩窗口左右边，隔墙把远处木箱拨到压力按钮上开启闸门；
-  - **双窗折纸空间**：将东楼与西楼两扇独立窗口上下错位磁吸拼合，跨窗搬运木箱并重新对齐楼层；
-  - **窄条琥珀反重力窗**：自由拉窄半透明琥珀描图纸，将重木箱精准悬顶压住天花板按钮；
-- **100% 零系统字库的纯手绘笔画字引擎**由 [Handwriting.cpp](./src/render/Handwriting.cpp) 逐笔绘制 145 个可见字形。
+  - **裁刺成桥与窗边借力**（第 01 关）：抬升窗口底边将尖刺裁切到窗外（`< 4×4 px` 判定失效），或收缩窗口推动木箱；
+  - **双窗拼合与错位折纸**（第 02、03 关）：两扇独立窗口通过 `2 px` 接缝阈值与 `10 px` 磁吸拼合，支持跨窗通行与推箱；
+  - **琥珀反重力透镜**（第 03–07 关）：半透明 `Lens` 描图纸叠加区域会反转重力方向，配合窗口裁剪实现重力交换与悬顶压钮（第 04 关 `Gravity Exchange`）；
+  - **激光截断与信号导通**（第 06 关）：利用窗口裁切或木箱遮挡致命红色激光，同时对齐跨缝金色信号激光；
+  - **裁剪拓印与跨页盖章**（第 07 关）：使用 `Trace` 描图纸裁剪并组合两窗图案进行拓印，跨页盖章生成实体平台；
+  - **正反翻面与联动机关**（第 08 关）：空页靠折痕边按 `F` 翻面、按 `E` 触发拉杆联动，在多页纸间穿行解谜；
+- **关卡独立小教学**：第 `03`、`06`、`07`、`08` 关卡片均配备独立 `教学` 按钮（支持鼠标点击或选中后按 `T` 进入）；
+- **纯手绘笔画字引擎与合成音效**：[Handwriting.cpp](./src/render/Handwriting.cpp) 逐笔绘制 `219` 个可见字形；[SoundEngine.cpp](./src/audio/SoundEngine.cpp) 内置 16 声道混合器、14 种程序化合成音效及外部 `audio/bgm.mp3` 循环背景音乐。
 
 ## 关卡预览
 
-| 关卡手账目录 | 第 1 关 · 裁切世界 |
-| :---: | :---: |
-| ![目录](./verify_shots/00_chapters.png) | ![第1关](./verify_shots/01_crop.png) |
-
-| 第 3 关 · 折纸大楼 | 第 4 关 · 悬顶之重 | 第 5 关 · 终幕 |
+| 关卡目录 | 第 01 关 | 第 04 关 · Gravity Exchange |
 | :---: | :---: | :---: |
-| ![第3关](./verify_shots/03_fold.png) | ![第4关](./verify_shots/04_suspend.png) | ![第5关](./verify_shots/05_windows.png) |
+| ![目录](./verify_shots/00_chapters.png) | ![第01关](./verify_shots/01_crop.png) | ![第04关](./verify_shots/04_scale.png) |
 
-| 第 6 关 · 错尺 | 第 7 关 · 倒影双井 | 第 8 关 · 四窗转盘 |
+| 第 06 关 | 第 07 关 · 裁剪拓印 | 第 08 关 · 折页翻面 |
 | :---: | :---: | :---: |
-| ![第6关](./verify_shots/06_scale.png) | ![第7关](./verify_shots/07_mirror.png) | ![第8关](./verify_shots/08_hub.png) |
+| ![第06关](./verify_shots/06_hub.png) | ![第07关](./verify_shots/07-formal.png) | ![第08关](./verify_shots/08-formal.png) |
 
 ## 基本操作
 
 | 操作 | 按键 / 鼠标 |
 | :--- | :--- |
 | 移动 / 跳跃 | `A / D`（或 `← / →`）移动，`W / ↑ / 空格` 跳跃 |
+| 特殊机关交互 | `F` 翻面（第 08 关），`E` 交互拉杆，右键丢弃拓印（第 07 关） |
 | 移动窗口 | 左键按住纸面空白处自由拖曳 |
-| 缩放窗口边框 | 左键拖曳可缩放纸页内侧 `10 px` 四边或四角 |
-| 切关 / 重置 / 返回主页 | `1`–`8` 切关 · `R` 重置 · `Esc` 返回主页（主页按 `Esc` 退出） |
+| 缩放/裁剪窗口 | 左键拖曳可缩放纸页内侧 `10 px` 四边或四角 |
+| 切关 / 小教学 / 辅助 | `1`–`8` 切关 · 目录页 `T` 进入小教学 · `R` 重置 · `M` 静音 · `B` 切换背景板 · `Esc` 返回主页（主页按 `Esc` 退出） |
 
 ## 直接试玩（Windows）
 
-解压 [dist/TheWorldInWindows-Windows.zip](./dist/TheWorldInWindows-Windows.zip) 后，直接双击 `TheWorldInWindows.exe` 即可运行（纯 GUI 程序，已内置 Qt 6.5.3 / MinGW 运行库，不弹终端窗）。
+解压 [dist/TheWorldInWindows-Windows.zip](./dist/TheWorldInWindows-Windows.zip) 后，直接双击 `TheWorldInWindows.exe` 即可运行（纯 GUI 程序，已内置 Qt 6.5.3 / MinGW 运行库与 `resources/app_icon.ico` 手绘应用图标）。
 
 ## 源码构建与自动化验证
 
 - **构建环境**：Qt 6.5.3（MinGW 11.2 64-bit）、C++17、Windows WinMM / User32
-- **Qt Creator**：直接打开 [TheWorldInWindows.pro](./TheWorldInWindows.pro)，选择 `Desktop Qt 6.5.3 MinGW 64-bit` 套件编译运行；
+- **Qt Creator**：打开 [TheWorldInWindows.pro](./TheWorldInWindows.pro)，选择 `Desktop Qt 6.5.3 MinGW 64-bit` 套件编译运行；
 - **命令行构建**：
   ```powershell
   qmake TheWorldInWindows.pro
   mingw32-make -j4
   ```
-- **自动化物理与视觉验证**：
+- **自动化物理、教学与渲染验证**：
   ```powershell
-  .\release\TheWorldInWindows.exe --verify verify_shots
+  .\release\TheWorldInWindows.exe --verify-quick verify_shots
+  .\release\TheWorldInWindows.exe --verify-tutorials verify_shots
   ```
-  验证完成后会在 `verify_shots/verify.log` 记录八关通关、物理边界与界面检查，并导出合成验证截图。
+  验证完成后会在 `verify_shots/verify.log` 输出各关卡求解、接缝物理、渲染缓存、音频混音及小教学集成测试结果，并导出验证截图。
 
 ## 目录结构
 
 ```text
 .
-├── TheWorldInWindows.pro       # Qt 6 / C++17 工程文件与自动部署配置
+├── TheWorldInWindows.pro          # Qt 6 / C++17 工程文件与自动部署配置
+├── TheWorldInWindows_resource.rc  # Windows 应用图标与版本资源定义
+├── resources/
+│   └── app_icon.ico               # 手绘主角风格应用图标
+├── audio/
+│   └── bgm.mp3                    # 外部背景音乐（WinMM MCI 循环播放）
 ├── levels/
-│   └── windows_levels.json     # 八关数据驱动配置文件
+│   └── windows_levels.json        # 第 01–06 关数据驱动配置文件（同时编译进 qrc 内置兜底）
 ├── src/
-│   ├── main.cpp                # 程序入口与 --verify 自动化验证套件
-│   ├── core/                   # 类型契约、关卡数据模型与 JSON 加载器
-│   ├── physics/                # 60Hz 固定步长多窗扫掠物理、裁刺、木箱与跨缝引擎
-│   ├── render/                 # 粗粝素描铅笔渲染器与纯手绘笔画字引擎（Handwriting）
-│   ├── ui/                     # 无边框纸页窗口、手绘主页面与多窗控制器
-│   └── audio/                  # WinMM 内存合成纸面与机关音效
-├── verify_shots/               # 自动化验收实机合成截图与字形表
+│   ├── main.cpp                   # 程序入口与 --verify-quick / --verify-tutorials 验证套件
+│   ├── core/                      # 类型契约、关卡数据模型与 JSON/内置关卡加载器
+│   ├── physics/                   # 60Hz 固定步长多窗物理、接缝通行、激光、拓印与翻面引擎
+│   ├── render/                    # 粗粝素描铅笔渲染器、位图缓存与手绘笔画字引擎（Handwriting）
+│   ├── ui/                        # 无边框纸页窗口、标题目录页、背景板与多窗控制器
+│   └── audio/                     # WinMM 16声道内存混音合成器与外部 BGM 播放器
+├── verify_shots/                  # 自动化验收实机截图与字形表
 └── dist/
     └── TheWorldInWindows-Windows.zip  # Windows 独立可运行发布包
 ```
