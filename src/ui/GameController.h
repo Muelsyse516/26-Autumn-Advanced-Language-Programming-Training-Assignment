@@ -15,9 +15,11 @@
 
 class BackdropWindow;
 class PaperWindow;
+class PauseCard;
 class TitleWindow;
 class ControllerVerification;
 enum class CornerAction;
+enum class PauseAction;
 
 enum class AppScreen { TitleHome, TitleChapters, Playing };
 
@@ -60,6 +62,8 @@ public:
     void keyChanged(int key, bool pressed, bool autoRepeat);
     void selectStage(int stage, bool withTutorial = false);
     void cornerActivated(CornerAction action);
+    void togglePause();
+    void pauseActivated(PauseAction action);
     void toggleMute();
     void toggleBackdrop();
     void syncBackdropShadows();
@@ -84,6 +88,7 @@ public:
     bool isVerso() const { return m_versoMode; }
     bool isStandalone() const { return m_inkPrototype || m_versoMode; }
     bool physicsRunning() const { return m_running; }
+    bool isPaused() const { return m_paused; }
     const WorldSimulation &world() const { return m_world; }
     const SketchVfx &vfx() const { return m_vfx; }
     bool isMuted() const { return m_sound.isMuted(); }
@@ -109,7 +114,9 @@ private:
     void advance();
     void advanceElapsed(qint64 nanos);
     void scheduleStep();
+    void startClock();
     void stopClock();
+    void closePauseCard();
     StepEvents simulateStep();
     void presentFrame();
     qreal stereoPan(qreal worldX) const;
@@ -121,6 +128,7 @@ private:
     RenderCache m_cache;
     std::unique_ptr<BackdropWindow> m_backdrop;
     std::array<std::unique_ptr<PaperWindow>, sheets.size()> m_windows;
+    std::unique_ptr<PauseCard> m_pauseCard;
     std::unique_ptr<TitleWindow> m_title;
     WorldSimulation m_world;
     SketchVfx m_vfx;
@@ -134,6 +142,7 @@ private:
     qint64 m_stepUnits = 0;
     quint64 m_sceneGeneration = 0;
     bool m_running = false;
+    bool m_paused = false;
     bool m_legacyRendering = false;
     bool m_configurePapers = false;
     bool m_nextStagePending = false;

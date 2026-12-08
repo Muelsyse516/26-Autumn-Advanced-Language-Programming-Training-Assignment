@@ -80,6 +80,7 @@ public:
 
     static const RenderCache::Stats &cacheStats(const GameController &game) { return game.m_cache.stats(); }
     static QWidget &mat(GameController &game) { return *game.m_backdrop; }
+    static PauseCard &pauseCard(GameController &game) { return *game.m_pauseCard; }
     static void useReference(GameController &game) { game.m_legacyRendering = true; }
     static void enableClock(GameController &game) { game.m_animate = true; }
     static void stopClock(GameController &game) { game.stopClock(); }
@@ -96,7 +97,7 @@ constexpr std::array shotNames{
     "04_scale.png", "05_mirror.png", "06_hub.png"
 };
 constexpr std::array newShotNames{
-    "00_title.png", "00_chapters.png", "00_glyph_sheet.png"
+    "00_title.png", "00_chapters.png", "00_glyph_sheet.png", "06_pause.png"
 };
 
 void require(bool condition, const QString &message)
@@ -274,11 +275,20 @@ void click(QWidget &window, const QPoint &local)
 
 void assertTitle(GameController &game, AppScreen screen)
 {
-    require(game.screen() == screen && game.titleWindow().isVisible() && !game.physicsRunning(),
+    require(game.screen() == screen && game.titleWindow().isVisible() && !game.physicsRunning()
+                && !game.isPaused() && !ControllerVerification::pauseCard(game).isVisible(),
             "title screen, visibility or paused timer is wrong");
     for (const auto sheet : sheets)
         require(!game.window(sheet).isVisible(), "paper is still visible behind the title");
     assertFocus(game.titleWindow());
+}
+
+void clickPause(GameController &game, PauseAction action)
+{
+    auto &card = ControllerVerification::pauseCard(game);
+    require(game.isPaused() && card.isVisible() && !game.physicsRunning(), "pause card or stopped clock missing");
+    assertFocus(card);
+    click(card, card.buttonRect(action).center().toPoint());
 }
 
 struct RecordedStep {
@@ -1008,6 +1018,7 @@ void verifyControls(Run &run, QTextStream &out)
         const QPoint local = corner(CornerAction::Quit);
         if (keyboard) {
             tap(run.paper(), Qt::Key_Escape);
+            clickPause(run.game, PauseAction::Title);
             assertTitle(run.game, AppScreen::TitleHome);
         } else {
             assertHit(run.paper(), local);
@@ -1067,6 +1078,118 @@ void verifyCropLabels(Run &run, QTextStream &out)
     }
     out << "PASS crop labels  stage number and close mark stay on the paper, three corner controls keep their spacing"
         << Qt::endl;
+}
+
+void verifyPause(const Levels &levels, const QDir &directory, QTextStream &out)
+{
+    GameController game(levels);
+    game.start();
+    game.selectStage(5);
+    auto &west = game.window(Sheet::West);
+    auto &card = ControllerVerification::pauseCard(game);
+    assertFocus(west);
+    require(waitFor([&] { return game.world().time() > 2.0; }, 4000), "stage 6 did not finish its entry animation");
+    const auto badge = west.pauseBadge().toAlignedRect();
+    const auto badgeBefore = west.grab(badge).toImage();
+    mouse(west, QEvent::MouseMove, west.mapToGlobal(badge.center()));
+    require(west.cursor().shape() == Qt::PointingHandCursor && west.grab(badge).toImage() != badgeBefore,
+            "stage badge did not highlight with a pointing cursor");
+    click(west, badge.center());
+    require(game.screen() == AppScreen::Playing && game.isPaused() && !game.physicsRunning()
+                && card.isVisible() && west.geometry().contains(card.geometry()), "badge did not pause over West");
+    assertFocus(card);
+
+    const auto pausedTime = game.world().time();
+    const auto player = game.world().player().body;
+    FrameTiming frame;
+    ControllerVerification::replay(game, 100'000'000, frame, {}, {});
+    game.fixedStep();
+    tap(card, Qt::Key_Space);
+    require(!waitFor([&] { return game.world().time() != pausedTime; }, 90)
+                && frame.steps == 0 && game.world().player().body == player,
+            "physics advanced while the card was open");
+
+    const auto music = card.buttonRect(PauseAction::Music).toAlignedRect();
+    const auto plain = card.grab(music).toImage();
+    mouse(card, QEvent::MouseMove, card.mapToGlobal(music.center()));
+    const auto highlighted = card.grab(music).toImage();
+    require(card.cursor().shape() == Qt::PointingHandCursor && highlighted != plain,
+            "pause option hover did not highlight with a pointing cursor");
+    const bool wasMuted = game.isMuted();
+    clickPause(game, PauseAction::Music);
+    require(game.isMuted() != wasMuted && card.grab(music).toImage() != highlighted,
+            "music control did not toggle mute and repaint its status");
+    clickPause(game, PauseAction::Music);
+    require(game.isMuted() == wasMuted && game.world().time() == pausedTime,
+            "music control did not restore mute or keep physics paused");
+
+    for (bool muted : {false, true}) {
+        const auto size = PauseCard::logicalSize();
+        TextAudit device(size.toSize());
+        QPainter painter(&device);
+        Handwriting::Audit ink(&painter);
+        SketchPainter::paintPauseCard(painter, size, {}, muted);
+        painter.end();
+        assertPainted(device, ink, {QStringLiteral("暂停"), QStringLiteral("Esc"), QStringLiteral("继续"),
+                                   QStringLiteral("重来"), QStringLiteral("选关"), QStringLiteral("音乐开关"),
+                                   muted ? QStringLiteral("关") : QStringLiteral("开"), QStringLiteral("返回标题")},
+                      QStringLiteral("pause card"));
+    }
+    mouse(card, QEvent::MouseMove, card.mapToGlobal(card.buttonRect(PauseAction::Continue).center().toPoint()));
+    QImage capture(captureSize, QImage::Format_ARGB32_Premultiplied);
+    {
+        QPainter painter(&capture);
+        SketchPainter::paintDeskMat(painter, capture.rect());
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        const qreal scale = (capture.height() - 156.0) / west.height();
+        painter.translate(QPointF(capture.width(), capture.height()) / 2 - QPointF(west.width(), west.height()) * scale / 2);
+        painter.scale(scale, scale);
+        painter.drawPixmap(QPoint(), west.grab());
+        painter.drawPixmap(card.pos() - west.pos(), card.grab());
+    }
+    saveCapture(directory, "06_pause.png", capture);
+
+    clickPause(game, PauseAction::Continue);
+    require(!game.isPaused() && !card.isVisible() && game.physicsRunning() && game.world().time() == pausedTime,
+            "Continue did not resume the same world");
+    await([&] { return game.world().time() > pausedTime; }, "Continue did not restart physics");
+    assertFocus(west);
+    tap(west, Qt::Key_Escape);
+    require(game.isPaused() && card.isVisible(), "Esc did not open the pause card");
+    const auto escTime = game.world().time();
+    tap(card, Qt::Key_Escape);
+    require(!game.isPaused() && !card.isVisible() && game.physicsRunning(), "Esc did not close the pause card");
+    await([&] { return game.world().time() > escTime; }, "Esc did not restart physics");
+
+    auto smaller = game.requestedPaper(Sheet::West);
+    smaller.cropRect.setSize(game.world().level().paper(Sheet::West).minimum);
+    game.requestPaper(Sheet::West, smaller, false);
+    auto lens = game.requestedPaper(Sheet::Lens);
+    lens.worldOrigin = smaller.worldRect().center() - lens.cropRect.center();
+    game.requestPaper(Sheet::Lens, lens, true);
+    game.fixedStep();
+    tap(west, Qt::Key_Escape);
+    require(west.geometry().contains(card.geometry()) && card.geometry().top() > west.geometry().top() + badge.bottom(),
+            "pause card did not fit below the controls of the smallest West crop");
+    require(game.window(Sheet::Lens).geometry().contains(card.mapToGlobal(card.buttonRect(PauseAction::Restart).center().toPoint())),
+            "test lens did not overlap the pause button");
+    const auto generation = game.sceneGeneration();
+    clickPause(game, PauseAction::Restart);
+    require(!game.isPaused() && !card.isVisible() && game.world().level().number == 6 && game.physicsRunning()
+                && game.sceneGeneration() == generation + 1 && game.world().time() == 0
+                && game.world().paper(Sheet::West).cropRect.size() == game.world().level().paper(Sheet::West).initial,
+            "Restart did not restore the current stage and resume play");
+
+    tap(west, Qt::Key_Escape);
+    clickPause(game, PauseAction::Chapters);
+    assertTitle(game, AppScreen::TitleChapters);
+    click(game.titleWindow(), game.titleWindow().buttonRect(1).center().toPoint());
+    require(game.world().level().number == 2 && !game.isPaused(), "Chapters could not launch a different level");
+    tap(west, Qt::Key_Escape);
+    clickPause(game, PauseAction::Title);
+    assertTitle(game, AppScreen::TitleHome);
+    out << "PASS pause  badge/hover and Esc, frozen clock and manual step, Continue/Restart/Chapters/Music/Title,"
+           " narrow crop, overlapping Lens, hand-lettered copy and live audio status" << Qt::endl;
 }
 
 void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
@@ -1157,6 +1280,7 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
     key(west, Qt::Key_Right, true);
     key(west, Qt::Key_Space, true);
     tap(*QApplication::focusWidget(), Qt::Key_Escape);
+    clickPause(game, PauseAction::Title);
     assertTitle(game, AppScreen::TitleHome);
     require(title.buttonText(0) == QStringLiteral("继续游戏"), "paused title must offer Continue");
     require(!game.fixedStep().completed && game.world().time() == pausedTick, "paused physics advanced");
@@ -1183,6 +1307,7 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
             "resumed physics did not apply the final drag position");
 
     tap(west, Qt::Key_Escape);
+    clickPause(game, PauseAction::Title);
     assertTitle(game, AppScreen::TitleHome);
     titleClick(1);
     assertTitle(game, AppScreen::TitleChapters);
@@ -1192,8 +1317,7 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
             "chapter 1 did not replace the paused session");
     for (int chapter = 0; chapter < stageCount; ++chapter) {
         tap(west, Qt::Key_Escape);
-        assertTitle(game, AppScreen::TitleHome);
-        titleClick(1);
+        clickPause(game, PauseAction::Chapters);
         assertTitle(game, AppScreen::TitleChapters);
         titleClick(chapter);
         require(game.world().level().number == chapter + 1 && !game.isStageTutorial(),
@@ -1205,8 +1329,7 @@ void verifyTitle(const Levels &levels, const QDir &directory, QTextStream &out)
                 "number key did not open the matching formal stage");
     }
     tap(west, Qt::Key_Escape);
-    assertTitle(game, AppScreen::TitleHome);
-    titleClick(1);
+    clickPause(game, PauseAction::Chapters);
     tap(title, Qt::Key_Right);
     for (int row = 0; row < (stageCount - 1) / 2; ++row)
         tap(title, Qt::Key_Down);
@@ -1236,6 +1359,7 @@ void verifyCompletionNavigation(Levels levels, QTextStream &out)
     game.fixedStep();
     require(game.world().completed(), "stage 1 flag fixture was not reached");
     tap(west, Qt::Key_Escape);
+    clickPause(game, PauseAction::Title);
     assertTitle(game, AppScreen::TitleHome);
     for (int i = 0; i < 60; ++i)
         game.fixedStep();
@@ -1418,7 +1542,7 @@ void verifyRepertoire(const QDir &directory, QTextStream &out)
         "开始游戏继续选择关卡退出手账教学程返回裁切世界竖井升降机折纸大楼悬顶之重终幕"
         "空格抬底刺放收边拨箱全部通再玩一次主页完结错尺倒影双四窗转盘拖动右合拼"
         "隙浮桥初印描图盖住实线样板松取已把迹到虚缺口成形未对准被挡走跳上体前往点可改时会替换原进入第置"
-        "痕廊靠翻面按或针左内有物不清后先小人光源");
+        "痕廊靠翻面按或针左内有物不清后先小人光源来音乐标题暂停");
     require(SketchPainter::supportsInterface() && Handwriting::repertoire() == expected
             && !Handwriting::isSupported(u"XYZ?") && !Handwriting::isSupported(u"\n"),
             "required characters, UI copy or missing-glyph rejection failed");
@@ -4091,6 +4215,7 @@ int verify(const QString &destination, bool runPerf = true)
     test("glyph repertoire", [&] { verifyRepertoire(directory, out); });
     test("external glyph fallback", [&] { verifyGlyphFallback(directory, out); });
 
+    test("pause card", [&] { verifyPause(levels, directory, out); });
     test("title navigation", [&] { verifyTitle(levels, directory, out); });
     test("completion navigation", [&] { verifyCompletionNavigation(levels, out); });
     {

@@ -1331,18 +1331,22 @@ void drawWestButtons(QPainter &p, const QSizeF &size,
     }
 }
 
-void drawWestHeading(QPainter &p, const LevelData &level, const QRectF &heading)
+QRectF badgeOutline(const Handwriting::Layout &run, const QRectF &heading)
+{
+    return run.inkBounds.adjusted(-7, -3.5, 6, 3.5).intersected(QRectF(4, 4, heading.right() + 2, 24));
+}
+
+void drawWestHeading(QPainter &p, const LevelData &level, const QRectF &heading, bool hovered)
 {
     const QString caption = stageCaption(level);
     const auto run = Handwriting::fitCached(caption, 12.5, heading, Qt::AlignLeft | Qt::AlignVCenter);
-    const QRectF pill = run.inkBounds.adjusted(-7, -3.5, 6, 3.5).intersected(
-        QRectF(4, 4, heading.right() + 2, 24));
+    const QRectF pill = badgeOutline(run, heading);
     if (pill.width() > 8) {
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(54, 42, 30, 24));
         p.drawRoundedRect(pill.translated(0, 1.4), 4.5, 4.5);
-        p.setBrush(QColor(250, 244, 230, 238));
-        p.setPen(QPen(QColor(96, 78, 58, 118), 0.85));
+        p.setBrush(hovered ? QColor(248, 226, 197) : QColor(250, 244, 230, 238));
+        p.setPen(QPen(hovered ? QColor(168, 76, 56, 210) : QColor(96, 78, 58, 118), 0.85));
         p.drawRoundedRect(pill, 4.5, 4.5);
         // Tiny terracotta bookmark bar on the left of the stage pill.
         p.setPen(Qt::NoPen);
@@ -1353,7 +1357,7 @@ void drawWestHeading(QPainter &p, const LevelData &level, const QRectF &heading)
 }
 
 void drawControls(QPainter &p, Sheet sheet, const QSizeF &size, const WorldSimulation &world,
-                  Qt::Edges hover, std::optional<CornerAction> hoverAction, bool backdropOn,
+                  Qt::Edges hover, std::optional<CornerAction> hoverAction, bool backdropOn, bool hoverBadge,
                   const QRegion &dirty, RenderCache *cache, qreal scale)
 {
     if (sheet == Sheet::West) {
@@ -1361,7 +1365,7 @@ void drawControls(QPainter &p, Sheet sheet, const QSizeF &size, const WorldSimul
         const QRectF heading = SketchPainter::levelHeadingRect(size);
         if (!cache || Handwriting::Audit::recording()) {
             drawWestButtons(p, size, hoverAction, backdropOn);
-            drawWestHeading(p, level, heading);
+            drawWestHeading(p, level, heading, hoverBadge);
         } else {
             // The right pill depends on its distance from the edge. The heading only depends
             // on the portion of the logical width that its text can actually occupy.
@@ -1378,8 +1382,8 @@ void drawControls(QPainter &p, Sheet sheet, const QSizeF &size, const WorldSimul
             }
             const QRectF title(0, 0, heading.right() + 9, 32);
             if (needsInk(p, dirty, title)) {
-                cache->sprite(p, {}, title, {RenderLayer::Hud, quint64(level.number), sheet, heading.size(), 0, 4},
-                              scale, [&](QPainter &target) { drawWestHeading(target, level, heading); });
+                cache->sprite(p, {}, title, {RenderLayer::Hud, quint64(level.number), sheet, heading.size(), int(hoverBadge), 4},
+                              scale, [&](QPainter &target) { drawWestHeading(target, level, heading, hoverBadge); });
             }
         }
         if (level.isTutorial && !level.note.isEmpty())
@@ -3136,9 +3140,13 @@ bool SketchPainter::supportsInterface()
     constexpr std::array copy{
         PaperCopy::product, PaperCopy::coverFirst, PaperCopy::coverSecond, PaperCopy::start, PaperCopy::resume,
         PaperCopy::chapters, PaperCopy::quit, PaperCopy::chapterHeading, PaperCopy::tutorial, PaperCopy::back,
-        PaperCopy::complete, PaperCopy::homeIcon, PaperCopy::quitIcon, PaperCopy::resetIcon, PaperCopy::muteIcon
+        PaperCopy::complete, PaperCopy::homeIcon, PaperCopy::quitIcon, PaperCopy::resetIcon, PaperCopy::muteIcon,
+        PaperCopy::pauseHeading, PaperCopy::pauseKey, PaperCopy::pauseMusicOn, PaperCopy::pauseMusicOff
     };
     for (const auto text : copy)
+        if (!Handwriting::isSupported(text))
+            return false;
+    for (const auto text : PaperCopy::pauseActions)
         if (!Handwriting::isSupported(text))
             return false;
     return Handwriting::isSupported(Handwriting::repertoire());
@@ -3148,6 +3156,61 @@ QRectF SketchPainter::levelHeadingRect(const QSizeF &paperSize)
 {
     const qreal buttonLeft = PaperWindow::cornerButton(paperSize, PaperWindow::cornerActions.front()).left();
     return QRectF(12, 7, qBound(0.0, buttonLeft - 22, 128.0), 18);
+}
+
+QRectF SketchPainter::levelBadgeRect(const LevelData &level, const QSizeF &paperSize)
+{
+    const auto heading = levelHeadingRect(paperSize);
+    return badgeOutline(Handwriting::fitCached(stageCaption(level), 12.5, heading, Qt::AlignLeft | Qt::AlignVCenter), heading);
+}
+
+void SketchPainter::paintPauseCard(QPainter &p, const QSizeF &size, std::optional<PauseAction> hover, bool muted)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    const QPolygonF edge{{4, 3.5}, {size.width() - 5, 2.5}, {size.width() - 4, size.height() - 6},
+                         {3, size.height() - 5}, {4, 3.5}};
+    QPainterPath paper;
+    paper.addPolygon(edge);
+    paper.closeSubpath();
+    p.fillPath(paper.translated(1, 3), QColor(64, 49, 37, 47));
+    p.fillPath(paper, Pencil::paper(Sheet::West));
+    p.fillPath(paper, QColor(255, 252, 244, 95));
+    Pencil::stroke(p, edge, 0, 751, QColor(84, 66, 49, 178), false);
+
+    const QColor accent(166, 65, 49, 222);
+    Pencil::stroke(p, {{17, 12}, {17.5, 21}}, 0, 752, accent, false);
+    Pencil::stroke(p, {{22, 12}, {22, 21}}, 0, 753, accent, false);
+    letter(p, PaperCopy::pauseHeading, 15, QRectF(31, 8, 70, 18), Pencil::graphite);
+    letter(p, PaperCopy::pauseKey, 10.5, QRectF(size.width() - 50, 8, 31, 18), QColor(102, 83, 62),
+           Qt::AlignRight | Qt::AlignVCenter);
+    Pencil::stroke(p, {{13, 29}, {size.width() - 13, 28.5}}, 0, 754, accent, false);
+
+    static_assert(PauseCard::actions.size() == PaperCopy::pauseActions.size());
+    for (const auto action : PauseCard::actions) {
+        const auto row = PauseCard::logicalButton(action);
+        const bool hot = hover == action;
+        if (hot) {
+            p.fillRect(row.adjusted(0, 1, 0, -1), QColor(186, 68, 54, 25));
+            const qreal x = row.left() + 4;
+            Pencil::stroke(p, {{x, row.top() + 5}, {x + 0.5, row.bottom() - 5}}, 0, 755, accent, false);
+        }
+        if (action != PauseAction::Title)
+            Pencil::stroke(p, {row.bottomLeft() + QPointF(0, -0.5), row.bottomRight()},
+                           0, 756 + int(action), QColor(98, 76, 52, 56), false);
+        const auto label = row.adjusted(10, 0, -42, 0);
+        letter(p, PaperCopy::pauseActions[int(action)], 14, label, hot ? accent : Pencil::graphite);
+        if (action == PauseAction::Music) {
+            const QRectF status(row.right() - 32, row.center().y() - 7.5, 23, 15);
+            const QColor ink = muted ? QColor(117, 92, 70) : QColor(39, 109, 97);
+            const QColor fill = muted ? QColor(123, 100, 74, 24) : QColor(47, 158, 143, 34);
+            p.setPen(QPen(ink, 0.65));
+            p.setBrush(fill);
+            p.drawRoundedRect(status, 3, 3);
+            letter(p, muted ? PaperCopy::pauseMusicOff : PaperCopy::pauseMusicOn, 9.5, status, ink, Qt::AlignCenter);
+        }
+    }
+    p.restore();
 }
 
 QRectF SketchPainter::versoClipRect(Sheet sheet, const QRectF &content, const WorldSimulation &world)
@@ -3534,7 +3597,7 @@ void SketchPainter::paint(QPainter &p, Sheet sheet, const QRectF &content,
                           const WorldSimulation &world, Qt::Edges hover,
                           const SketchVfx *vfx, std::optional<CornerAction> hoverAction,
                           bool /*muted*/, bool backdropOn, RenderCache *cache, qreal rasterScale, const QRegion &dirty,
-                          bool isolatedLens, bool hoverClip)
+                          bool isolatedLens, bool hoverClip, bool hoverBadge)
 {
     p.save();
     const QRectF local(QPointF(), content.size());
@@ -3636,7 +3699,7 @@ void SketchPainter::paint(QPainter &p, Sheet sheet, const QRectF &content,
         cache->notePaperWork(2, work.nsecsElapsed());
         work.start();
     }
-    drawControls(p, sheet, local.size(), world, hover, hoverAction, backdropOn, dirty, cache, rasterScale);
+    drawControls(p, sheet, local.size(), world, hover, hoverAction, backdropOn, hoverBadge, dirty, cache, rasterScale);
     if (sheet == Sheet::West && (world.level().inkPuzzle || world.level().verso)) {
         if (world.completed() && world.level().number > stageCount && !world.level().isTutorial)
             drawInkCompletionCard(p, local.size(), world.level().goalStyle, world.time());

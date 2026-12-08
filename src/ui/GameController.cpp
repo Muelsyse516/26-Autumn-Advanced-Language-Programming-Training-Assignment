@@ -51,6 +51,7 @@ GameController::GameController(Levels levels, QRect workArea)
     m_backdrop->setGeometry(m_workArea);
     for (Sheet sheet : sheets)
         m_windows[sheetIndex(sheet)] = std::make_unique<PaperWindow>(sheet, *this);
+    m_pauseCard = std::make_unique<PauseCard>(window(Sheet::West), *this);
     m_timer.setTimerType(Qt::PreciseTimer);
     m_timer.setSingleShot(true);
     connect(&m_timer, &QTimer::timeout, this, &GameController::advance);
@@ -187,7 +188,7 @@ void GameController::startVersoFinale(bool animate)
 
 void GameController::requestVersoFlip()
 {
-    if (m_screen == AppScreen::Playing && m_world.level().verso)
+    if (m_screen == AppScreen::Playing && !m_paused && m_world.level().verso)
         m_pendingVersoFlip = true;
 }
 
@@ -202,6 +203,8 @@ void GameController::toggleMute()
     m_sound.toggleMuted();
     if (m_title && m_title->isVisible())
         m_title->updateToggles();
+    if (m_paused)
+        m_pauseCard->update();
 }
 
 void GameController::toggleBackdrop()
@@ -254,7 +257,10 @@ void GameController::refocusActive()
         if (w.isVisible())
             w.raise();
     }
-    focusWindow(window(Sheet::West));
+    if (m_paused)
+        focusWindow(*m_pauseCard);
+    else
+        focusWindow(window(Sheet::West));
 }
 
 void GameController::playPaperPickup(Sheet sheet)
@@ -298,6 +304,15 @@ qreal GameController::stereoPan(qreal worldX) const
 void GameController::showTitle(AppScreen screen)
 {
     stopClock();
+    if (m_screen == AppScreen::Playing) {
+        closePauseCard();
+        m_keys.clear();
+        m_jump = false;
+        for (Sheet sheet : sheets)
+            window(sheet).cancelDrag();
+        m_turnPage = 0;
+        m_hasPausedSession = !m_world.completed();
+    }
     m_screen = screen;
     m_title->setPage(screen == AppScreen::TitleChapters,
                      m_hasPausedSession && !m_world.completed(), m_finishedStages);
@@ -306,26 +321,14 @@ void GameController::showTitle(AppScreen screen)
         m_backdrop->lower();
     }
     focusWindow(*m_title);
+    for (Sheet sheet : sheets)
+        window(sheet).hide();
     syncBackdropShadows();
 }
 
 void GameController::showHome()
 {
-    if (isStandalone()) {
-        requestQuit();
-        return;
-    }
-    if (m_screen == AppScreen::Playing) {
-        m_keys.clear();
-        m_jump = false;
-        for (Sheet sheet : sheets)
-            window(sheet).cancelDrag();
-        m_turnPage = 0;
-        m_hasPausedSession = !m_world.completed();
-    }
     showTitle(AppScreen::TitleHome);
-    for (Sheet sheet : sheets)
-        window(sheet).hide();
 }
 
 void GameController::showChapters()
@@ -365,18 +368,14 @@ void GameController::showPlaying()
     focusWindow(window(Sheet::West));
     m_title->hide();
     syncBackdropShadows();
-    m_clock.start();
-    m_lastStepNanos = m_stepUnits = 0;
-    m_timer.setSingleShot(!m_legacyRendering);
-    m_running = m_animate;
-    if (m_running)
-        scheduleStep();
+    startClock();
 }
 
 void GameController::selectStage(int stage, bool withTutorial)
 {
-    if (isStandalone() || stage < 0 || stage >= m_levels.stages.size())
+    if (stage < 0 || stage >= m_levels.stages.size())
         return;
+    m_inkPrototype = m_inkTutorial = m_versoMode = false;
     m_stage = stage;
     if (const auto tutorial = withTutorial ? createStageTutorial(stage) : std::nullopt)
         loadStage(*tutorial);
@@ -395,6 +394,7 @@ void GameController::reloadStage()
 void GameController::loadStage(const LevelData &level)
 {
     stopClock();
+    closePauseCard();
     ++m_sceneGeneration;
     m_turnPage = 0;
     m_nextStagePending = m_tutorialDonePending = m_configurePapers = false;
@@ -426,9 +426,52 @@ void GameController::cornerActivated(CornerAction action)
     }
 }
 
+void GameController::togglePause()
+{
+    if (m_screen != AppScreen::Playing)
+        return;
+    playUiClick();
+    if (m_paused) {
+        closePauseCard();
+        focusWindow(window(Sheet::West));
+        startClock();
+        return;
+    }
+    stopClock();
+    m_paused = true;
+    m_keys.clear();
+    m_jump = false;
+    for (Sheet sheet : sheets)
+        window(sheet).cancelDrag();
+    m_pauseCard->placeOver(window(Sheet::West), m_displayScale);
+    focusWindow(*m_pauseCard);
+}
+
+void GameController::closePauseCard()
+{
+    if (m_paused) {
+        m_paused = false;
+        m_pauseCard->hide();
+    }
+}
+
+void GameController::pauseActivated(PauseAction action)
+{
+    if (!m_paused)
+        return;
+    switch (action) {
+    case PauseAction::Continue: togglePause(); break;
+    case PauseAction::Restart: playUiClick(); reloadStage(); break;
+    case PauseAction::Chapters: playUiClick(); showChapters(); break;
+    case PauseAction::Music: toggleMute(); playUiClick(); break;
+    case PauseAction::Title: playUiClick(); showHome(); break;
+    }
+}
+
 void GameController::requestQuit()
 {
     stopClock();
+    closePauseCard();
     if (m_backdrop)
         m_backdrop->hide();
     m_title->hide();
@@ -464,7 +507,7 @@ void GameController::applyLayout(const LevelLayout &layout)
 
 void GameController::requestPaper(Sheet sheet, PaperState target, bool translation)
 {
-    if (m_screen != AppScreen::Playing)
+    if (m_screen != AppScreen::Playing || m_paused)
         return;
     if (translation && m_world.level().paper(sheet).fixed)
         return;
@@ -629,13 +672,13 @@ void GameController::requestPaper(Sheet sheet, PaperState target, bool translati
 void GameController::onPaperReleased(Sheet sheet)
 {
     if (m_world.level().inkPuzzle && sheet == m_world.level().inkPuzzle->traceSheet
-        && m_screen == AppScreen::Playing)
+        && m_screen == AppScreen::Playing && !m_paused)
         m_pendingLensRelease = true;
 }
 
 void GameController::clearTraceCarry()
 {
-    if (m_screen == AppScreen::Playing && m_world.clearCarriedInk()) {
+    if (m_screen == AppScreen::Playing && !m_paused && m_world.clearCarriedInk()) {
         playUiClick();
         for (Sheet sheet : sheets)
             window(sheet).invalidatePage();
@@ -651,6 +694,12 @@ void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
         m_keys.remove(key);
         return;
     }
+    if (key == Qt::Key_Escape) {
+        togglePause();
+        return;
+    }
+    if (m_paused)
+        return;
     m_keys.insert(key);
     if (key >= Qt::Key_1 && key <= Qt::Key_8) {
         if (!isStandalone()) {
@@ -672,12 +721,6 @@ void GameController::keyChanged(int key, bool pressed, bool autoRepeat)
     } else if (key == Qt::Key_B) {
         toggleBackdrop();
         playUiClick();
-    } else if (key == Qt::Key_Escape) {
-        playUiClick();
-        if (isStandalone())
-            requestQuit();
-        else
-            showHome();
     } else if (key == Qt::Key_Return || key == Qt::Key_Enter) {
         if (m_inkPrototype && m_inkTutorial && m_world.completed()) {
             playUiClick();
@@ -707,6 +750,16 @@ void GameController::scheduleStep()
     m_timer.start(m_legacyRendering ? 8 : int(qMax<qint64>(0, (remaining + unitsPerMillisecond - 1) / unitsPerMillisecond)));
 }
 
+void GameController::startClock()
+{
+    m_clock.start();
+    m_lastStepNanos = m_stepUnits = 0;
+    m_timer.setSingleShot(!m_legacyRendering);
+    m_running = m_animate;
+    if (m_running)
+        scheduleStep();
+}
+
 void GameController::stopClock()
 {
     m_timer.stop();
@@ -715,6 +768,8 @@ void GameController::stopClock()
 
 void GameController::advanceElapsed(qint64 nanos)
 {
+    if (m_paused)
+        return;
     const quint64 scene = m_sceneGeneration;
     m_stepUnits += 60 * std::clamp<qint64>(nanos, 0, 100'000'000);
     if (m_stepUnits >= stepUnits && m_beforeFrame)
@@ -739,7 +794,7 @@ void GameController::advanceElapsed(qint64 nanos)
 
 StepEvents GameController::fixedStep()
 {
-    if (m_screen != AppScreen::Playing)
+    if (m_screen != AppScreen::Playing || m_paused)
         return {};
     const auto events = simulateStep();
     presentFrame();

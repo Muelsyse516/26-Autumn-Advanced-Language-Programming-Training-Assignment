@@ -7,11 +7,13 @@
 #include <QIcon>
 #include <QImage>
 #include <QPainter>
+#include <array>
 #include <optional>
 
 class TitleWindow;
 class RenderCache;
 enum class CornerAction;
+enum class PauseAction;
 
 struct PaperPaintState {
     struct Item {
@@ -48,6 +50,11 @@ inline constexpr QStringView homeIcon = u"⌂";
 inline constexpr QStringView quitIcon = u"×";
 inline constexpr QStringView resetIcon = u"R";
 inline constexpr QStringView muteIcon = u"♪";
+inline constexpr QStringView pauseHeading = u"暂停";
+inline constexpr QStringView pauseKey = u"Esc";
+inline constexpr QStringView pauseMusicOn = u"开";
+inline constexpr QStringView pauseMusicOff = u"关";
+inline constexpr std::array<QStringView, 5> pauseActions{u"继续", u"重来", u"选关", u"音乐开关", u"返回标题"};
 }
 
 class SketchPainter {
@@ -58,12 +65,15 @@ public:
                       std::optional<CornerAction> hoverAction = std::nullopt,
                       bool muted = false,
                       bool backdropOn = false, RenderCache *cache = nullptr, qreal rasterScale = 0,
-                      const QRegion &dirty = {}, bool isolatedLens = false, bool hoverClip = false);
+                      const QRegion &dirty = {}, bool isolatedLens = false, bool hoverClip = false,
+                      bool hoverBadge = false);
     static QRectF versoClipRect(Sheet sheet, const QRectF &content, const WorldSimulation &world);
     static QRegion animatedPaper(const QTransform &toWidget, Sheet sheet, const QRectF &content,
                                  const WorldSimulation &world, const SketchVfx &vfx, PaperPaintState &previous);
     static bool supportsInterface();
     static QRectF levelHeadingRect(const QSizeF &paperSize);
+    static QRectF levelBadgeRect(const LevelData &level, const QSizeF &paperSize);
+    static void paintPauseCard(QPainter &painter, const QSizeF &size, std::optional<PauseAction> hover, bool muted);
     static void paintTitle(QPainter &painter, const TitleWindow &title, qreal time, RenderCache *cache = nullptr,
                            const QRegion &dirty = {});
     static void paintDeskMat(QPainter &painter, const QRect &bounds, bool withFrame = true);

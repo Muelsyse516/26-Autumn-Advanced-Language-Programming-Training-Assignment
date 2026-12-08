@@ -97,6 +97,14 @@ QRectF PaperWindow::widgetCornerButton(CornerAction action) const
     return QRectF(toWidget(r.topLeft()), toWidget(r.bottomRight()));
 }
 
+QRectF PaperWindow::pauseBadge() const
+{
+    if (m_sheet != Sheet::West || m_visibleCrop.isEmpty())
+        return {};
+    const auto badge = SketchPainter::levelBadgeRect(m_controller.world().level(), m_visibleCrop.size());
+    return QRectF(toWidget(badge.topLeft()), toWidget(badge.bottomRight()));
+}
+
 void PaperWindow::configure(const PaperSize &size)
 {
     m_size = size;
@@ -109,9 +117,7 @@ void PaperWindow::cancelDrag()
 {
     m_dragPaper.reset();
     m_resizeEdges = {};
-    m_hoverEdges = {};
-    m_hoverAction.reset();
-    m_hoverClip = false;
+    clearHover();
     if (mouseGrabber() == this)
         releaseMouse();
     unsetCursor();
@@ -129,7 +135,7 @@ void PaperWindow::paintEvent(QPaintEvent *event)
                          world, m_hoverEdges, &m_controller.vfx(), m_hoverAction,
                          false, m_controller.isBackdropEnabled(),
                          cache, m_controller.displayScale(), cache ? event->region() : QRegion(),
-                         isOverlay(m_sheet), m_hoverClip);
+                         isOverlay(m_sheet), m_hoverClip, m_hoverBadge);
 }
 
 Qt::Edges PaperWindow::resizeEdges(const QSizeF &size, const QPointF &position, Qt::Edges allowed)
@@ -182,14 +188,24 @@ bool PaperWindow::versoClipAt(const QPointF &position) const
 void PaperWindow::updateCursor(const QPointF &position)
 {
     const auto button = buttonAt(position);
-    const bool clip = !button && versoClipAt(position);
+    const bool badge = pauseBadge().contains(position);
+    const bool controls = button.has_value() || badge;
+    const bool paused = m_controller.isPaused();
+    const bool clip = !paused && !controls && versoClipAt(position);
     const QSizeF logicalSize = m_visibleCrop.isEmpty() ? QSizeF(size()) : m_visibleCrop.size();
-    const auto edges = (button || clip) ? Qt::Edges{} : resizeEdges(logicalSize, toLogical(position), m_size.resizeEdges);
+    const auto edges = (paused || controls || clip) ? Qt::Edges{}
+        : resizeEdges(logicalSize, toLogical(position), m_size.resizeEdges);
     bool repaint = false;
     if (m_hoverAction != button) {
-        if (button && m_hoverAction != button)
+        if (button)
             m_controller.playUiHover();
         m_hoverAction = button;
+        repaint = true;
+    }
+    if (m_hoverBadge != badge) {
+        if (badge)
+            m_controller.playUiHover();
+        m_hoverBadge = badge;
         repaint = true;
     }
     if (m_hoverClip != clip) {
@@ -207,7 +223,7 @@ void PaperWindow::updateCursor(const QPointF &position)
 
     const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge);
     const bool vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
-    if (button || clip)
+    if (controls || clip)
         setCursor(Qt::PointingHandCursor);
     else if (horizontal && vertical)
         setCursor(edges.testFlag(Qt::LeftEdge) == edges.testFlag(Qt::TopEdge)
@@ -216,7 +232,7 @@ void PaperWindow::updateCursor(const QPointF &position)
         setCursor(Qt::SizeHorCursor);
     else if (vertical)
         setCursor(Qt::SizeVerCursor);
-    else if (m_size.fixed)
+    else if (paused || m_size.fixed)
         setCursor(Qt::ArrowCursor);
     else
         setCursor(Qt::OpenHandCursor);
@@ -224,17 +240,26 @@ void PaperWindow::updateCursor(const QPointF &position)
 
 void PaperWindow::mousePressEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::RightButton && isTrace(m_sheet)) {
+    const bool paused = m_controller.isPaused();
+    if (!paused && event->button() == Qt::RightButton && isTrace(m_sheet)) {
         m_controller.clearTraceCarry();
         event->accept();
         return;
     }
-    if (event->button() != Qt::LeftButton)
+    if (event->button() != Qt::LeftButton) {
+        if (paused)
+            m_controller.refocusActive();
         return;
-    raise();
+    }
+    if (!paused)
+        raise();
     if (const auto button = buttonAt(event->position())) {
         m_controller.playUiClick();
         m_controller.cornerActivated(*button);
+    } else if (pauseBadge().contains(event->position())) {
+        m_controller.togglePause();
+    } else if (paused) {
+        m_controller.refocusActive();
     } else if (versoClipAt(event->position())) {
         m_controller.playUiClick();
         m_controller.requestVersoFlip();
@@ -288,13 +313,18 @@ void PaperWindow::mouseReleaseEvent(QMouseEvent *event)
 
 void PaperWindow::leaveEvent(QEvent *)
 {
-    if (!m_dragPaper) {
-        if (m_hoverEdges || m_hoverAction || m_hoverClip) {
-            m_hoverEdges = {};
-            m_hoverAction.reset();
-            m_hoverClip = false;
-            update();
-        }
+    if (!m_dragPaper)
+        clearHover();
+}
+
+void PaperWindow::clearHover()
+{
+    if (m_hoverEdges || m_hoverAction || m_hoverClip || m_hoverBadge) {
+        m_hoverEdges = {};
+        m_hoverAction.reset();
+        m_hoverClip = false;
+        m_hoverBadge = false;
+        update();
     }
 }
 
@@ -312,4 +342,111 @@ void PaperWindow::closeEvent(QCloseEvent *event)
 {
     event->ignore();
     m_controller.requestQuit();
+}
+
+PauseCard::PauseCard(PaperWindow &paper, GameController &controller)
+    : QWidget(&paper, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint), m_controller(controller)
+{
+    setAttribute(Qt::WA_TranslucentBackground);
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+}
+
+QSizeF PauseCard::logicalSize()
+{
+    return {176, 148};
+}
+
+void PauseCard::placeOver(const PaperWindow &paper, qreal displayScale)
+{
+    const QSizeF design = logicalSize();
+    const QRectF available = QRectF(paper.geometry()).adjusted(6 * displayScale, 29 * displayScale,
+                                                             -6 * displayScale, -5 * displayScale);
+    const qreal scale = qMin(displayScale, qMin(available.width() / design.width(), available.height() / design.height()));
+    QRectF frame(QPointF(), design * scale);
+    frame.moveCenter(available.center());
+    setGeometry(frame.toRect());
+}
+
+QRectF PauseCard::logicalButton(PauseAction action)
+{
+    return {13, 31.0 + 21 * int(action), logicalSize().width() - 26, 21};
+}
+
+QRectF PauseCard::buttonRect(PauseAction action) const
+{
+    return QTransform::fromScale(width() / logicalSize().width(), height() / logicalSize().height())
+        .mapRect(logicalButton(action));
+}
+
+void PauseCard::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.scale(width() / logicalSize().width(), height() / logicalSize().height());
+    SketchPainter::paintPauseCard(painter, logicalSize(), m_hover, m_controller.isMuted());
+}
+
+void PauseCard::hoverAt(const QPointF &position)
+{
+    std::optional<PauseAction> action;
+    for (const auto candidate : actions) {
+        if (buttonRect(candidate).contains(position)) {
+            action = candidate;
+            break;
+        }
+    }
+    if (m_hover != action) {
+        m_hover = action;
+        if (action)
+            m_controller.playUiHover();
+        setCursor(action ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        update();
+    }
+}
+
+void PauseCard::mouseMoveEvent(QMouseEvent *event)
+{
+    hoverAt(event->position());
+}
+
+void PauseCard::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        hoverAt(event->position());
+        m_pressed = m_hover;
+    }
+}
+
+void PauseCard::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton)
+        return;
+    hoverAt(event->position());
+    const auto pressed = m_pressed;
+    m_pressed.reset();
+    if (pressed && pressed == m_hover)
+        m_controller.pauseActivated(*pressed);
+}
+
+void PauseCard::leaveEvent(QEvent *)
+{
+    hoverAt(QPointF(-1, -1));
+}
+
+void PauseCard::hideEvent(QHideEvent *)
+{
+    m_pressed.reset();
+    m_hover.reset();
+    unsetCursor();
+}
+
+void PauseCard::keyPressEvent(QKeyEvent *event)
+{
+    m_controller.keyChanged(event->key(), true, event->isAutoRepeat());
+}
+
+void PauseCard::closeEvent(QCloseEvent *event)
+{
+    event->ignore();
+    m_controller.togglePause();
 }
